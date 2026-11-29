@@ -28,6 +28,8 @@ $bumped = $toc -replace '(?m)^## Version: .*$', "## Version: $Version"
 # The first release keeps the version the .toc already has.
 if ($bumped -cne $toc) {
   Set-Content GroupLootForever.toc $bumped -NoNewline
+  # The TOCs for the other clients carry the same version.
+  Get-ChildItem GroupLootForever_*.toc | ForEach-Object { (Get-Content -Raw $_) -replace '(?m)^## Version: .*$', "## Version: $Version" | Set-Content $_ -NoNewline }
   git commit -q -am "Release $Version"; Assert-Ok 'commit'
 }
 git tag "v$Version"; Assert-Ok 'tag'
@@ -53,6 +55,6 @@ $upload = Invoke-RestMethod -Method Post -Headers $headers `
 $pre = @(if ($ReleaseType -ne 'release') { '--prerelease' })
 gh release create "v$Version" $zip --title "Group Loot Forever $Version" --notes-file $Changelog @pre; Assert-Ok 'gh release'
 
-Copy-Item GroupLootForever.lua, GroupLootForever.toc $AddOns
+Copy-Item GroupLootForever.lua, GroupLootForever*.toc $AddOns
 Copy-Item Media\icon.tga (Join-Path $AddOns Media)
 "v$Version released and copied to $AddOns"

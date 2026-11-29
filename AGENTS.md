@@ -15,7 +15,7 @@ links the GitHub repo, and the README links the CurseForge page.
 
 `pwsh -NoProfile -File release.ps1 <version> <changelog.md>`, beta unless `-ReleaseType release`.
 It runs the test, bumps the `.toc`, commits "Release X", tags, pushes, uploads the
-`git archive` zip to CurseForge, creates the GitHub release (pre-release when beta; Wago
+`git archive` zip to CurseForge, creates the GitHub release with the zip attached (pre-release when beta; the WowUp Hub installs that zip; Wago
 project `b6mzpnKP` pulls it) and copies the files into the game. Release only when
 Rafael asks.
 

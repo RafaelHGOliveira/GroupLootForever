@@ -49,9 +49,9 @@ $upload = Invoke-RestMethod -Method Post -Headers $headers `
   -Form @{ metadata = $metadata; file = Get-Item $zip }
 "CurseForge file $($upload.id)"
 
-# Wago pulls releases from GitHub (project b6mzpnKP).
+# Wago pulls releases from GitHub (project b6mzpnKP); the WowUp Hub installs the zip attached to it.
 $pre = @(if ($ReleaseType -ne 'release') { '--prerelease' })
-gh release create "v$Version" --title "Group Loot Forever $Version" --notes-file $Changelog @pre; Assert-Ok 'gh release'
+gh release create "v$Version" $zip --title "Group Loot Forever $Version" --notes-file $Changelog @pre; Assert-Ok 'gh release'
 
 Copy-Item GroupLootForever.lua, GroupLootForever.toc $AddOns
 Copy-Item Media\icon.tga (Join-Path $AddOns Media)

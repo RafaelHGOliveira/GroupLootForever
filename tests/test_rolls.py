@@ -26,6 +26,8 @@ unpack = unpack or table.unpack
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 date = os.date
 function GetTime() return 0 end
+function GetBuildInfo() return "1.60.1", "71139" end
+C_AddOns = { GetAddOnMetadata = function() return "test-version" end }
 
 LOOT_ROLL_PASSED = "|HlootHistory:%d|h[Loot]|h: %s passed on: %s"
 LOOT_ROLL_ALL_PASSED = "|HlootHistory:%d|h[Loot]|h: Everyone passed on: %s"
@@ -472,12 +474,37 @@ def _():
 @case("a broken history call is logged, not raised")
 def _():
     out = table(run(r'''
-      GroupLootForeverDB.debug = true
       C_LootHistory.GetSortedInfoForDrop = function() error("boom") end
       items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
       fire("LOOT_HISTORY_UPDATE_DROP", 5, 2)
       return GroupLootForeverDB.log'''))
     assert any("history error" in l for l in out), out
+
+
+@case("the regular roll log survives reloads and keeps player names out")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, 7, "Thrall", link(100)))
+      fire("ADDON_LOADED", "GroupLootForever")
+      fire("ADDON_LOADED", "GroupLootForever")
+      return GroupLootForeverDB.log'''))
+    assert sum("loaded addon test-version client build 71139" in line for line in out) == 3, out
+    assert any("start roll 1 item 100" in line for line in out), out
+    assert any("chat need item 100" in line for line in out), out
+    assert all("Thrall" not in line for line in out), out
+
+
+@case("the saved log stays bounded and dumps require detailed logging")
+def _():
+    out = table(run(r'''
+      for i = 1, 1001 do fire("CANCEL_LOOT_ROLL", i) end
+      SlashCmdList.GROUPLOOTFOREVER("dump")
+      return GroupLootForeverDB.log'''))
+    assert len(out) == 1000, len(out)
+    assert all("dump " not in line for line in out), out
+    assert out[0].endswith("cancel roll 2"), out[0]
+    assert out[-1].endswith("cancel roll 1001"), out[-1]
 
 
 @case("ordinary loot lines and other items change nothing")

@@ -13,6 +13,9 @@ links the GitHub repo, and the README links the CurseForge page.
 
 ## Release
 
+Pass `-DryRun` to preview the CurseForge metadata and the exact GitHub arguments.
+Run `pwsh -NoProfile -File tests/test_release.ps1` after changing the release script.
+
 `pwsh -NoProfile -File release.ps1 <version> <changelog.md>`, beta unless `-ReleaseType release`.
 It runs the test, bumps the `.toc`, commits "Release X", tags, pushes, uploads the
 `git archive` zip to CurseForge, creates the GitHub release with the zip attached (pre-release when beta; the WowUp Hub installs that zip; Wago
@@ -44,10 +47,12 @@ showed on the copy and not on a real roll (2026-11-23). Only a real roll confirm
 
 ## Debug log
 
-Ask Rafael to type `/glf debug`, roll for loot in a group and `/reload`, then read
-`C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Account\*\SavedVariables\GroupLootForever.lua`
-yourself. It records each roll start, chat pick, CANCEL_LOOT_ROLL, history drop with its
-players and states, and why each row ended.
+After a roll and `/reload`, read
+`C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Account\*\SavedVariables\GroupLootForever.lua`.
+The last 1,000 log entries survive reloads and include the addon version, client build,
+roll starts, picks, cancellations and end reasons. Ask Rafael to enable `/glf debug`
+before rolling when you need player names and individual history states. With detailed
+logging enabled, `/glf dump` adds the frame structure.
 
 ## Client rules
 

@@ -29,7 +29,7 @@
 -- Not confirmed in game (2026-11-22): what C_LootHistory returns on Forever. GaarLootForever
 -- says CANCEL_LOOT_ROLL comes when you pick, so a roll ends only on the "won" or "Everyone
 -- passed" line, when the history names a winner, at CANCEL_ALL_LOOT_ROLLS, or when the
--- roll time runs out. /glf debug logs all of it.
+-- roll time runs out. A bounded roll log survives reloads; /glf debug adds player details.
 --
 -- Nothing here is secure code: the counts update in combat. Names and chat
 -- text can be secret values on the modern client; those are skipped.
@@ -63,7 +63,7 @@ local BUTTONS = { need = "NeedButton", greed = "GreedButton", de = "DisenchantBu
 local function secret(v) return issecretvalue ~= nil and issecretvalue(v) end
 
 local function log(fmt, ...)
-  if not (GroupLootForeverDB and GroupLootForeverDB.debug) then return end
+  if not (GroupLootForeverDB and GroupLootForeverDB.log) then return end
   local args = { ... }
   for i = 1, select("#", ...) do
     local v = args[i]
@@ -196,7 +196,7 @@ local function startRoll(id, rollTime)
     end
   end
   tinsert(rolls, r)
-  log("start roll %s %s time %s", id, link, rollTime)
+  log("start roll %s item %s time %s", id, r.key, rollTime)
   if type(rollTime) == "number" and rollTime > 0 then
     C_Timer.After(rollTime / 1000 + TIMEOUT_EXTRA, function() finish(r, "timeout") end)
   end
@@ -213,7 +213,11 @@ local function onChat(msg)
     if caps[1] then
       local key = itemKey(caps[p.linkAt])
       local who = p.mine and UnitName("player") or short(caps[p.nameAt])
-      log("chat %s %s item %s", p.cat, who, key)
+      if GroupLootForeverDB.debug then
+        log("chat %s item %s player %s", p.cat, key, who)
+      else
+        log("chat %s item %s", p.cat, key)
+      end
       for _, r in ipairs(rolls) do
         if r.key == key then
           if p.cat == "done" then finish(r, "chat"); return end
@@ -248,10 +252,13 @@ local function onHistory(encounterID, lootListID)
   if type(drop) ~= "table" then log("history %s %s: no drop", encounterID, lootListID) return end
   local tag = tostring(encounterID) .. ":" .. tostring(lootListID)
   local infos = type(drop.rollInfos) == "table" and drop.rollInfos or {}
-  log("history %s %s winner %s allPassed %s players %d", tag, drop.itemHyperlink,
-    drop.winner and drop.winner.playerName, drop.allPassed, #infos)
-  for _, info in ipairs(infos) do
-    log("  %s %s state %s roll %s", info.playerName, info.playerClass, info.state, info.roll)
+  log("history %s item %s hasWinner %s allPassed %s players %d", tag, itemKey(drop.itemHyperlink),
+    drop.winner ~= nil, drop.allPassed, #infos)
+  if GroupLootForeverDB.debug then
+    if drop.winner then log("  winner %s", drop.winner.playerName) end
+    for _, info in ipairs(infos) do
+      log("  %s %s state %s roll %s", info.playerName, info.playerClass, info.state, info.roll)
+    end
   end
   local r
   for _, x in ipairs(rolls) do
@@ -647,7 +654,10 @@ events:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" then
     if ... ~= "GroupLootForever" then return end
     GroupLootForeverDB = GroupLootForeverDB or {}
-    GroupLootForeverDB.log = {}
+    if type(GroupLootForeverDB.log) ~= "table" then GroupLootForeverDB.log = {} end
+    local version = C_AddOns.GetAddOnMetadata("GroupLootForever", "Version")
+    local _, build = GetBuildInfo()
+    log("loaded addon %s client build %s", version, build)
     GroupLootForeverDB.point = nil -- the removed panel's position
     for _, e in ipairs({ "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "CANCEL_ALL_LOOT_ROLLS",
       "CHAT_MSG_LOOT", "LOOT_HISTORY_UPDATE_DROP", "GROUP_ROSTER_UPDATE" }) do
@@ -693,16 +703,20 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     say(testFrame and format("a test roll for %d seconds.", TEST_TIME)
       or "no roll frame of the game's to copy: roll for something once, then try again.")
   elseif msg == "dump" then
+    if not GroupLootForeverDB.debug then
+      say("turn on /glf debug first.")
+      return
+    end
     -- The real roll frame and the test copy, part by part, into the debug log.
     addon.dump(GroupLootFrame1, "GroupLootFrame1", 3)
     addon.dump(GroupLootForeverTestFrame, "GroupLootForeverTestFrame", 3)
     addon.dump(GroupLootContainer, "GroupLootContainer", 0)
-    say(GroupLootForeverDB.debug and "roll frames written to the debug log: /reload saves it."
-      or "turn on /glf debug first.")
+    say("roll frames written to the debug log: /reload saves it.")
   elseif msg == "debug" then
     GroupLootForeverDB.debug = not GroupLootForeverDB.debug
-    say("debug log " .. (GroupLootForeverDB.debug and "on: /reload saves it." or "off."))
+    say("detailed logging " .. (GroupLootForeverDB.debug and "on." or "off.")
+      .. " /reload saves the roll log.")
   else
-    say("/glf test (show a test roll), /glf debug (log for bug reports).")
+    say("/glf test (show a test roll), /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

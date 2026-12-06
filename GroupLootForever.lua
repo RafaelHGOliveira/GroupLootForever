@@ -43,7 +43,7 @@ GroupLootForever = addon
 local LOG_MAX = 1000
 local TIMEOUT_EXTRA = 5 -- seconds past the roll time before a row is dropped anyway
 local TEST_TIME = 30
-local RESULT_TIME, RESULT_MIN, RESULT_MAX, FADE_TIME = 10, 3, 30, 0.4
+local RESULT_TIME, RESULT_MIN, RESULT_MAX, FADE_TIME = 4, 3, 30, 0.4
 local RESULT_SETTING = "GroupLootForeverShowResults"
 local DURATION_SETTING = "GroupLootForeverResultDuration"
 
@@ -1115,7 +1115,15 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     setShowResults(msg == "results on")
     if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(RESULT_SETTING) end
     say("roll results " .. (GroupLootForeverDB.showResults and "on." or "off."))
+  elseif msg == "duration" or msg:match("^duration%s") then
+    local n = tonumber(msg:match("^duration%s+(%S+)$"))
+    if n then
+      setResultDuration(n)
+      if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(DURATION_SETTING) end
+    end
+    say(format("results stay %d seconds; /glf duration <%d-%d> changes it.",
+      GroupLootForeverDB.resultDuration, RESULT_MIN, RESULT_MAX))
   else
-    say("/glf test (show a test roll), /glf results on|off, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf test (show a test roll), /glf results on|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

@@ -481,7 +481,7 @@ def _():
                    "Waiting for result", "Winner: |cff0070ddThrall|r (34)", 2, 1], out
 
 
-@case("chat names the winner, class-coloured with the level, on the frame's background in the same card, holds for ten seconds, then fades")
+@case("chat names the winner, class-coloured with the level, on the frame's background in the same card, holds for four seconds, then fades")
 def _():
     out = table(run(r'''
       items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
@@ -502,7 +502,7 @@ def _():
       local cut = { math.floor(tc[1] * 1108 + 0.5), math.floor(tc[2] * 1108 + 0.5),
         math.floor(tc[3] * 134 + 0.5), math.floor(tc[4] * 134 + 0.5) }
       local text, before = card.status.text, card:GetAlpha()
-      runTimer(10)
+      runTimer(4)
       card.scripts.OnUpdate(card, 0.2)
       local fading = card:GetAlpha()
       card.scripts.OnUpdate(card, 0.25)
@@ -655,7 +655,26 @@ def _():
             RegisterAddOnCategory = function() end,
           }
         '''))
-    assert out == [10, 12, 30, 18, [3, 30, 1], True], out
+    assert out == [4, 12, 30, 18, [3, 30, 1], True], out
+
+
+@case("/glf duration sets how long the next result stays, clamped; without a number it says")
+def _():
+    out = table(run(r'''
+      SlashCmdList.GROUPLOOTFOREVER("duration 7")
+      local set = GroupLootForeverDB.resultDuration
+      SlashCmdList.GROUPLOOTFOREVER("duration 99")
+      local clamped = GroupLootForeverDB.resultDuration
+      SlashCmdList.GROUPLOOTFOREVER("duration 6")
+      chat = {}
+      SlashCmdList.GROUPLOOTFOREVER("duration")
+      local said = chat[1]
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
+      runTimer(6)
+      return { set, clamped, GroupLootForeverDB.resultDuration, said:find("results stay 6 seconds", 1, true) ~= nil,
+        heldCard(1).scripts.OnUpdate ~= nil }''', setup=PARTY))
+    assert out == [7, 30, 6, True, True], out
 
 
 @case("the frame reused for another roll shows that roll's counts")

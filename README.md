@@ -20,8 +20,8 @@ gets the names. The pending count, in gold, sits left of the Need and Greed butt
 
 After you pick, the addon keeps the item, pending count, and picks visible in the roll's
 spot. Hover a count to see who made that pick. The winner, in their class colour with
-their level, or the all-pass result stays for 10 seconds by default, then fades out. Change **Result duration (seconds)** or toggle
-**Show roll results** under **Options → AddOns → Group Loot Forever**.
+their level, or the all-pass result stays for 4 seconds by default, then fades out. Change **Result duration (seconds)** or toggle
+**Show roll results** under **Options → AddOns → Group Loot Forever**, or use the commands below.
 
 Disenchant and Transmog get a count too, once someone picks them. It all works in combat.
 
@@ -36,6 +36,7 @@ Get it from [CurseForge](https://www.curseforge.com/wow/addons/grouplootforever)
 |---|---|
 | `/glf test` | a made-up roll on a copy of the game's roll frame; click a button to preview the waiting card and result |
 | `/glf results on` or `/glf results off` | turn the waiting card and result on or off |
+| `/glf duration 6` | how many seconds the result stays, 3 to 30 (4 by default); without a number, shows it |
 | `/glf debug` | turn the debug log on or off |
 
 ## How it knows

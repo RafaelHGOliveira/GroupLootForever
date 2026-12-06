@@ -110,10 +110,16 @@ function M:CreateTexture() return newFrame(self) end
 function M:SetText(t) self.text = t; self.fs = rawget(self, "fs") or newFrame(self); self.fs.text = t end
 function M:GetText() return rawget(self, "text") end
 function M:GetFontString() return rawget(self, "fs") end
-function M:GetStringWidth() return #(rawget(self, "text") or "") * 5 end
+function M:GetStringWidth()
+  return #((rawget(self, "text") or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 5
+end
 function M:SetWidth(w) self.width = w end
 function M:GetWidth() return self.width end
 function M:SetSize(w, h) self.width, self.height = w, h end
+function M:GetSize() return self.width, self.height or 0 end
+function M:SetAlpha(a) self.alpha = a end
+function M:GetAlpha() return self.alpha or 1 end
+function M:EnableMouse(enabled) self.mouse = enabled end
 function M:GetPoint()
   local p = rawget(self, "point")
   if p then return p[1], p[2], p[3], p[4], p[5] end
@@ -125,6 +131,7 @@ UIParent = newFrame()
 templates = {}
 local function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
+  f.Timer = newFrame(f)
   for _, k in ipairs(KEYS) do
     local b = newFrame(f.LootButtonContainer)
     b.key = k
@@ -161,13 +168,17 @@ GameTooltip = setmetatable({ lines = {} }, meta)
 function GameTooltip:SetOwner(owner) self.owner = owner; self.lines = {} end
 function GameTooltip:IsOwned(owner) return rawget(self, "owner") == owner end
 function GameTooltip:AddLine(t) tinsert(self.lines, t) end
+function GameTooltip:Hide() self.owner = nil end
 
 -- The game's roll frame, Mainline layout: hidden until a roll opens it. Each button's own
 -- OnEnter shows a tooltip with the button's name, as the game does.
 rollFrame(CreateFrame("Frame", "GroupLootFrame1", UIParent)).shown = false
 GroupLootFrame1.scripts.OnShow = nil
+GroupLootFrame1:SetSize(277, 67)
 function GroupLootFrame1:GetCenter() return 640, 213 end
 function GroupLootFrame1:GetBottom() return 180 end
+function M:GetCenter() return 640, self:GetBottom() + (self.height or 0) / 2 end
+function M:GetBottom() return rawget(self, "point") and self.point[5] or 0 end
 function M:GetEffectiveScale() return 1 end
 function openFrame(id) GroupLootFrame1.rollID = id; GroupLootFrame1:Show() end
 function closeFrame() GroupLootFrame1:Hide() end
@@ -227,6 +238,19 @@ function drawn(f)
     p = rawget(p[2], "point")
   end
   return true
+end
+
+function heldCard(id)
+  for _, f in ipairs(frames) do
+    if rawget(f, "status") and f.roll and f.roll.id == id and drawn(f) then return f end
+  end
+end
+
+function runTimer(delay)
+  for i, timer in ipairs(timers) do
+    if timer.t == delay then table.remove(timers, i); timer.fn(); return end
+  end
+  error("no timer for " .. delay)
 end
 
 -- Each active roll as { item name, { "Need 1", ... } }: the counts the roll frame shows,
@@ -412,16 +436,152 @@ def _():
     assert lines == [["NeedButton", "|cff0070ddThrall|r (34)"], ["GreedButton"]], lines
 
 
-@case("you pick, the game closes its frame: nothing of the addon shows, the roll stays counted")
+@case("the native frame closes, but the roll waits in the same spot by default")
 def _():
     out = table(run(r'''
       items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
       closeFrame()
-      return { shownRows(), badge("GreedButton") or "-", pendingLabel() or "-", GroupLootForeverFrame == nil }'''))
-    rows, greed, pending, nopanel = out
+      local card = heldCard(1)
+      return { shownRows(), badge("GreedButton") or "-", card.status.text, card.point[4], card.point[5] }'''))
+    rows, greed, pending, x, y = out
     assert rows[0][1] == ["Pending 3", "Need 0", "Greed 1", "Pass 0"], rows
-    assert (greed, pending, nopanel) == ("-", "-", True), out
+    assert (greed, pending, x, y) == ("-", "Waiting for rolls (3)", 640, 180), out
+
+
+@case("the waiting card is a copy of the roll frame: counts on its buttons, your pick lit, names on hover")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, 7, "Thrall", link(100)))
+      closeFrame()
+      local card = heldCard(1)
+      local box = card.LootButtonContainer
+      local need, greed, pass = box.NeedButton, box.GreedButton, box.PassButton
+      local copy = card ~= GroupLootFrame1 and box ~= GroupLootFrame1.LootButtonContainer
+        and card.picks.need == need and not need.scripts.OnClick
+      local waiting = card.status.text
+      local counts = { need.badge.text, greed.badge.text, visible(pass.badge) }
+      local lit = { need:GetAlpha(), greed:GetAlpha(), pass:GetAlpha() }
+      need.scripts.OnEnter(need)
+      local before = GameTooltip.lines
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, 7, "Jaina", link(100)))
+      local after = GameTooltip.lines
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_PASSED, 7, "Uther", link(100)))
+      local waitingResult = card.status.text
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
+      return { copy, waiting, counts, lit, before, after, waitingResult, card.status.text,
+        need.badge.text, visible(pass.badge) and pass.badge.text }'''))
+    assert out == [True, "Waiting for rolls (2)", [1, 1, False], [0.4, 1, 0.4],
+                   ["Need", "|cff0070ddThrall|r (34)"],
+                   ["Need", "|cff3fc7ebJaina|r (33)", "|cff0070ddThrall|r (34)"],
+                   "Waiting for result", "Winner: |cff0070ddThrall|r (34)", 2, 1], out
+
+
+@case("chat names the winner, class-coloured with the level, on the frame's background in the same card, holds for ten seconds, then fades")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      local card = heldCard(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_NEED, 7, "Thrall", 87, link(100)))
+      local same = heldCard(1) == card and not card.status.mouse and not visible(card.bar)
+      local before = card:GetAlpha()
+      runTimer(10)
+      card.scripts.OnUpdate(card, 0.2)
+      local fading = card:GetAlpha()
+      card.scripts.OnUpdate(card, 0.25)
+      return { same, card.status.text, before, fading, heldCard(1) == nil }'''))
+    assert out == [True, "Winner: |cff0070ddThrall|r (34)", 1, 0.5, True], out
+
+
+@case("the winner can arrive while the native frame is still visible; all-pass can arrive after it closes")
+def _():
+    out = table(run(r'''
+      items[1], items[2] = 100, 200
+      fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_YOU_WON, 7, link(100)))
+      local result = heldCard(1).status.text
+      closeFrame()
+      fire("START_LOOT_ROLL", 2, 60000); openFrame(2); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_ALL_PASSED, 8, link(200)))
+      return { result, heldCard(2).status.text }'''))
+    assert out == ["Winner: |cfffff468Eraluna|r (32)", "Everyone passed"], out
+
+
+@case("the waiting card moves aside when a new native roll reuses its slot")
+def _():
+    out = table(run(r'''
+      items[1], items[2] = 100, 200
+      fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      fire("START_LOOT_ROLL", 2, 60000); openFrame(2)
+      local shifted = heldCard(1).point[5]
+      closeFrame()
+      local first, second = heldCard(1).point[5], heldCard(2).point[5]
+      fire("CANCEL_ALL_LOOT_ROLLS")
+      return { shifted, first, second, heldCard(1) == nil, heldCard(2) == nil }'''))
+    assert out == [253, 180, 253, True, True], out
+
+
+@case("a saved off setting stays off, and the option can be changed mid-roll")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      local off = heldCard(1) == nil and not GroupLootForeverDB.showResults
+      SlashCmdList.GROUPLOOTFOREVER("results on")
+      local enabled = heldCard(1) ~= nil
+      SlashCmdList.GROUPLOOTFOREVER("results off")
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
+      return { off, enabled, heldCard(1) == nil, not GroupLootForeverDB.showResults }''',
+        setup=PARTY + "GroupLootForeverDB_seed = { showResults = false }"))
+    assert out == [True, True, True, True], out
+
+
+@case("the AddOns checkbox is on by default and writes the same saved setting")
+def _():
+    out = table(run(r'''
+      local before = setting.get()
+      setting.set(false)
+      return { setting.default, before, setting.get(), GroupLootForeverDB.showResults, registered }''',
+        setup=r'''
+          Settings = {
+            RegisterVerticalLayoutCategory = function(name) return name end,
+            RegisterProxySetting = function(_, _, _, _, default, get, set)
+              setting = { default = default, get = get, set = set }
+              return setting
+            end,
+            CreateCheckbox = function() end,
+            RegisterAddOnCategory = function(category) registered = category end,
+          }
+        '''))
+    assert out == [True, True, False, False, "Group Loot Forever"], out
+
+
+@case("the duration slider restores the saved value and controls when the next result fades")
+def _():
+    out = table(run(r'''
+      local before = slider.get()
+      slider.set(50)
+      local clamped = slider.get()
+      slider.set(18)
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
+      runTimer(18)
+      return { slider.default, before, clamped, GroupLootForeverDB.resultDuration,
+        bounds, heldCard(1).scripts.OnUpdate ~= nil }''', setup=PARTY + r'''
+          GroupLootForeverDB_seed = { resultDuration = 12 }
+          Settings = {
+            RegisterVerticalLayoutCategory = function(name) return name end,
+            RegisterProxySetting = function(_, variable, _, _, default, get, set)
+              return { variable = variable, default = default, get = get, set = set }
+            end,
+            CreateCheckbox = function() end,
+            CreateSliderOptions = function(min, max, step) return { min, max, step } end,
+            CreateSlider = function(_, setting, options) slider, bounds = setting, options end,
+            RegisterAddOnCategory = function() end,
+          }
+        '''))
+    assert out == [10, 12, 30, 18, [3, 30, 1], True], out
 
 
 @case("the frame reused for another roll shows that roll's counts")
@@ -463,12 +623,24 @@ def _():
 
 @case("loot history with a winner ends the roll")
 def _():
-    shown = run(r'''
-      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
       history["5:2"] = { itemHyperlink = link(100), winner = { playerName = "Thrall" }, rollInfos = {} }
       fire("LOOT_HISTORY_UPDATE_DROP", 5, 2)
+      return { #shownRows(), heldCard(1).status.text }'''))
+    assert out == [0, "Winner: |cff0070ddThrall|r (34)"], out
+
+
+@case("repeating a completed history update cannot close a second roll for the same item")
+def _():
+    shown = run(r'''
+      items[1], items[2] = 100, 100
+      fire("START_LOOT_ROLL", 1, 60000); fire("START_LOOT_ROLL", 2, 60000)
+      history["5:2"] = { itemHyperlink = link(100), winner = { playerName = "Thrall" }, rollInfos = {} }
+      fire("LOOT_HISTORY_UPDATE_DROP", 5, 2)
+      fire("LOOT_HISTORY_UPDATE_DROP", 5, 2)
       return #shownRows()''')
-    assert shown == 0, shown
+    assert shown == 1, shown
 
 
 @case("a broken history call is logged, not raised")
@@ -529,16 +701,19 @@ def _():
     assert tip == ["Need", "|cff0070ddThrall|r (34)"], tip
 
 
-@case("/glf test: a click on the copy closes it, like a pick; the roll stays until the test ends")
+@case("/glf test: a click previews the waiting card and the result")
 def _():
     out = table(run(r'''
       SlashCmdList.GROUPLOOTFOREVER("test")
       local b = GroupLootForeverTestFrame.LootButtonContainer.GreedButton
       b.scripts.OnClick(b)
-      return { GroupLootForeverTestFrame.shown, shownRows() }''', setup="group = {}"))
-    shown, rows = out
-    assert shown is False, out
-    assert rows == [["Electrocutioner Leg", ["Pending 2", "Need 1", "Greed 1", "Pass 1"]]], rows
+      local card = heldCard("test")
+      local waiting = card.status.text
+      local lit = card.picks.greed:GetAlpha() == 1 and card.picks.need:GetAlpha() == 0.4
+      runTimer(2)
+      return { GroupLootForeverTestFrame.shown, waiting, lit, card.picks.greed.badge.text,
+        heldCard("test").status.text }''', setup="group = {}"))
+    assert out == [False, "Waiting for rolls (2)", True, 2, "Winner: |cff0070ddThrall|r (34)"], out
 
 
 @case("/glf test without GroupLootFrame1 to copy: says so")

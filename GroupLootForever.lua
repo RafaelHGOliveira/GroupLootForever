@@ -4,9 +4,9 @@
 --
 -- Where it shows: on the game's own roll frame while it is open, a number in the corner
 -- of each button (its tooltip gets the names) and the pending count, in gold, left of the
--- Need and Greed buttons. The game closes that frame once you pick; nothing shows after
--- that. Up to 0.2.0 a panel of this addon's own kept the roll after the pick; Rafael had
--- it removed on 2026-11-24.
+-- Need and Greed buttons. When the game closes its frame, an optional read-only copy of it
+-- (same item, buttons with their counts, and timer) stays in its spot until the roll ends,
+-- then shows the result on the timer bar and fades out.
 -- "Pending N" beside the frame, outside its right edge, showed on the /glf test copy but
 -- not on a real roll (2026-11-23, cause not found), so the count now sits inside the frame.
 -- The roll frame on this client, seen with /glf dump on 2026-11-22: GroupLootFrame1..4,
@@ -43,6 +43,9 @@ GroupLootForever = addon
 local LOG_MAX = 1000
 local TIMEOUT_EXTRA = 5 -- seconds past the roll time before a row is dropped anyway
 local TEST_TIME = 30
+local RESULT_TIME, RESULT_MIN, RESULT_MAX, FADE_TIME = 10, 3, 30, 0.4
+local RESULT_SETTING = "GroupLootForeverShowResults"
+local DURATION_SETTING = "GroupLootForeverResultDuration"
 
 local CATS = {
   { key = "pending", label = "Pending", color = "ffd100" },
@@ -75,11 +78,10 @@ local function log(fmt, ...)
   while #l > LOG_MAX do tremove(l, 1) end
 end
 
--- Chat lines. "done" ends the roll. Order matters: "Everyone passed on: %s" would also
--- match "%s passed on: %s", and "You passed on: %s" would match it with the name "You",
--- so the end lines go first, then your own lines, then everyone else's.
+-- End lines go first: "Everyone passed on: %s" also matches "%s passed on: %s".
+-- Your own lines go before everyone else's, so "You" is not read as a player name.
 local LINES = {
-  { "LOOT_ROLL_ALL_PASSED", "done", true },
+  { "LOOT_ROLL_ALL_PASSED", "allPassed" },
   { "LOOT_ROLL_YOU_WON", "done", true },
   { "LOOT_ROLL_WON", "done" },
   { "LOOT_ROLL_YOU_WON_NO_SPAM_NEED", "done", true },
@@ -126,7 +128,9 @@ local function compile()
   end
 end
 
-local function itemKey(link) return type(link) == "string" and link:match("item:(%d+)") or nil end
+local function itemKey(link)
+  return type(link) == "string" and not secret(link) and link:match("item:(%d+)") or nil
+end
 
 local function short(name)
   if type(name) ~= "string" or secret(name) then return nil end
@@ -151,13 +155,19 @@ end
 
 local rolls = {} -- active rolls, oldest first
 addon.rolls = rolls
-local refresh
+local finishedDrops = {}
+local refresh, showResult, cloneFrame
 
-local function finish(r, why)
+local function finish(r, why, result)
   for i, x in ipairs(rolls) do
     if x == r then
       tremove(rolls, i)
       log("finish roll %s (%s)", r.id, why)
+      if r.drop then
+        finishedDrops[r.drop] = true
+        C_Timer.After(60, function() finishedDrops[r.drop] = nil end)
+      end
+      if result then showResult(r, result) end
       refresh()
       return
     end
@@ -181,6 +191,14 @@ function addon.describe(name, class, level)
   return format("%s (%s)", text, (level and level > 0) and level or "??")
 end
 
+-- "Winner: Name (32)", the name in its class colour, from the group now or the roll start.
+function addon.winner(r, name)
+  local unit = units()[name]
+  local class = r.class[name] or (unit and select(2, UnitClass(unit)))
+  local level = unit and UnitLevel(unit) or r.level[name]
+  return "Winner: " .. addon.describe(name, class, level)
+end
+
 local function startRoll(id, rollTime)
   for _, r in ipairs(rolls) do
     if r.id == id then return r end
@@ -193,11 +211,15 @@ local function startRoll(id, rollTime)
     if UnitIsConnected(unit) then
       r.who[n] = true
       r.class[n] = select(2, UnitClass(unit))
+      r.level[n] = UnitLevel(unit)
     end
   end
   tinsert(rolls, r)
   log("start roll %s item %s time %s", id, r.key, rollTime)
-  if type(rollTime) == "number" and rollTime > 0 then
+  rollTime = rollTime or (GetLootRollTimeLeft and GetLootRollTimeLeft(id))
+  if type(rollTime) == "number" and not secret(rollTime) and rollTime > 0 then
+    r.total = rollTime / 1000
+    r.ends = GetTime() + r.total
     C_Timer.After(rollTime / 1000 + TIMEOUT_EXTRA, function() finish(r, "timeout") end)
   end
   refresh()
@@ -213,14 +235,19 @@ local function onChat(msg)
     if caps[1] then
       local key = itemKey(caps[p.linkAt])
       local who = p.mine and UnitName("player") or short(caps[p.nameAt])
+      if secret(who) then who = nil end
       if GroupLootForeverDB.debug then
         log("chat %s item %s player %s", p.cat, key, who)
       else
         log("chat %s item %s", p.cat, key)
       end
       for _, r in ipairs(rolls) do
-        if r.key == key then
-          if p.cat == "done" then finish(r, "chat"); return end
+        if key and r.key == key then
+          if p.cat == "allPassed" then finish(r, "chat", "Everyone passed"); return end
+          if p.cat == "done" then
+            finish(r, "chat", who and addon.winner(r, who) or "Roll complete")
+            return
+          end
           -- Two rolls for the same item: the pick goes to the oldest one still open for
           -- this player.
           if who and not r.choice[who] then
@@ -248,9 +275,10 @@ end
 local function onHistory(encounterID, lootListID)
   local H = C_LootHistory
   if not (H and H.GetSortedInfoForDrop) then return end
+  local tag = tostring(encounterID) .. ":" .. tostring(lootListID)
+  if finishedDrops[tag] then return end
   local drop = H.GetSortedInfoForDrop(encounterID, lootListID)
   if type(drop) ~= "table" then log("history %s %s: no drop", encounterID, lootListID) return end
-  local tag = tostring(encounterID) .. ":" .. tostring(lootListID)
   local infos = type(drop.rollInfos) == "table" and drop.rollInfos or {}
   log("history %s item %s hasWinner %s allPassed %s players %d", tag, itemKey(drop.itemHyperlink),
     drop.winner ~= nil, drop.allPassed, #infos)
@@ -266,6 +294,7 @@ local function onHistory(encounterID, lootListID)
   end
   if not r then
     local key = itemKey(drop.itemHyperlink)
+    if not key then return end
     for _, x in ipairs(rolls) do
       if not x.drop and x.key == key then r = x break end
     end
@@ -286,7 +315,15 @@ local function onHistory(encounterID, lootListID)
     end
     r.who, r.choice = who, choice
   end
-  if drop.winner or drop.allPassed then finish(r, "history") else refresh() end
+  if drop.winner then
+    local name = short(drop.winner.playerName)
+    if name and type(drop.winner.playerClass) == "string" then r.class[name] = drop.winner.playerClass end
+    finish(r, "history", name and addon.winner(r, name) or "Roll complete")
+  elseif drop.allPassed then
+    finish(r, "history", "Everyone passed")
+  else
+    refresh()
+  end
 end
 addon.onHistory = onHistory
 
@@ -308,12 +345,12 @@ local function atRollFrames(f)
   end
 end
 
--- A real roll frame on screen: remember its bottom centre, in UIParent units.
-local function seeRollFrame(frame)
-  local x, y = frame:GetCenter(), frame:GetBottom()
-  if not x or not y then return end
+-- Use screen coordinates: the native container can move or be hidden after a roll.
+local function rollRect(frame)
+  local x, y, w, h = frame:GetCenter(), frame:GetBottom(), frame:GetSize()
+  if not (x and y and w and h and w > 0 and h > 0) then return end
   local s = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
-  GroupLootForeverDB.rollAt = { x * s, y * s }
+  return { x = x * s, y = y * s, w = w * s, h = h * s, scale = s }
 end
 
 local function hideTooltip() GameTooltip:Hide() end
@@ -341,6 +378,214 @@ local function showNames(self)
   nameLines(self, self.roll, self.cat.key, self.cat.label)
 end
 
+local function findButton(frame, key)
+  local box = frame.LootButtonContainer
+  if type(box) == "table" and type(box[key]) == "table" then return box[key] end
+  if type(frame[key]) == "table" then return frame[key] end
+  local name = frame.GetName and frame:GetName()
+  return name and type(_G[name .. key]) == "table" and _G[name .. key] or nil
+end
+
+-- Your own name in a roll; "You" when the client has none (the /glf test without a group).
+local function myName()
+  local name = UnitName("player")
+  return name and not secret(name) and name or "You"
+end
+
+-- The buttons a roll frame shows, in CATS order: copies are reused only for the same set.
+local function buttonLayout(frame)
+  local keys = {}
+  for _, cat in ipairs(CATS) do
+    local b = BUTTONS[cat.key] and findButton(frame, BUTTONS[cat.key])
+    if b and b:IsShown() then keys[#keys + 1] = cat.key end
+  end
+  return table.concat(keys, ",")
+end
+
+-- A texture of the copy takes the look of the same part of the roll it now shows (the
+-- icon border follows the item quality).
+local function syncTexture(to, from)
+  if type(to) ~= "table" or type(from) ~= "table" then return end
+  pcall(function()
+    local atlas = from:GetAtlas()
+    if atlas then to:SetAtlas(atlas) end
+    to:SetVertexColor(from:GetVertexColor())
+  end)
+end
+
+-- Read-only copies of the game's roll frame, cloned like the /glf test one and kept outside
+-- the game's frame pool: the same item, buttons and timer, the count on each button (names
+-- on hover), the buttons you did not pick dimmed, and the state on the timer bar. Reused
+-- after they close. If a copy cannot be made, no card shows.
+local cards = {}
+local copyFailed
+local function newCard(source, layout)
+  if copyFailed then return end
+  local ok, card = pcall(cloneFrame, source)
+  if not ok or type(card) ~= "table" then
+    log("card copy failed: %s", card)
+    copyFailed = true
+    return
+  end
+  card:Hide()
+  card:SetFrameStrata("DIALOG")
+  card:EnableMouse(false)
+  card.layout = layout
+  card.picks = {}
+  for key, name in pairs(BUTTONS) do
+    local b = findButton(card, name)
+    if b then
+      b.cat = LABEL[key]
+      b:EnableMouse(true)
+      b:SetScript("OnEnter", showNames)
+      b:SetScript("OnLeave", hideTooltip)
+      local badge = CreateFrame("Button", nil, b)
+      badge:EnableMouse(false)
+      badge:SetSize(16, 12)
+      badge:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 3, -2)
+      badge:SetFrameLevel(b:GetFrameLevel() + 2)
+      badge:SetNormalFontObject("NumberFontNormal")
+      badge:Hide()
+      b.badge = badge
+      card.picks[key] = b
+    end
+  end
+  local bar = type(card.Timer) == "table" and card.Timer or nil
+  card.status = CreateFrame("Button", nil, card)
+  card.status:SetNormalFontObject("GameFontHighlightSmall")
+  card.status.cat = LABEL.pending
+  card.status:SetScript("OnEnter", showNames)
+  card.status:SetScript("OnLeave", hideTooltip)
+  if bar then
+    card.status:SetAllPoints(bar)
+    card.status:SetFrameLevel(bar:GetFrameLevel() + 2)
+    if bar.SetValue then
+      bar:SetScript("OnUpdate", function(self)
+        local r = card.roll
+        if r and r.ends and not card.result then
+          self:SetValue(math.max(0, (r.ends - GetTime()) / r.total))
+        end
+      end)
+    end
+  else
+    card.status:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 10, 4)
+    card.status:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 4)
+    card.status:SetHeight(14)
+  end
+  card.bar = bar
+  return card
+end
+
+local function holdCard(r)
+  if not GroupLootForeverDB.showResults or not r.rect or type(r.source) ~= "table" then return end
+  for _, card in ipairs(cards) do
+    if card.roll == r then return card end
+  end
+  local layout = buttonLayout(r.source)
+  local card
+  for _, f in ipairs(cards) do
+    if not f.roll and f.layout == layout then card = f break end
+  end
+  if not card then
+    card = newCard(r.source, layout)
+    if not card then return end
+    cards[#cards + 1] = card
+  end
+  local quality = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[r.quality]
+  local name = not secret(r.name) and r.name or "Group Loot"
+  if type(card.Name) == "table" then
+    card.Name:SetText(quality and quality.hex and (quality.hex .. name .. "|r") or name)
+  end
+  local icon = type(card.IconFrame) == "table" and card.IconFrame.Icon
+  if type(icon) == "table" then icon:SetTexture(r.texture) end
+  syncTexture(type(card.IconFrame) == "table" and card.IconFrame.Border or nil,
+    type(r.source.IconFrame) == "table" and r.source.IconFrame.Border or nil)
+  if card.bar and card.bar.SetValue then
+    card.bar:SetValue(r.ends and math.max(0, (r.ends - GetTime()) / r.total) or 1)
+  end
+  if card.bar and not card.result then card.bar:Show() end
+  card.roll, card.status.roll = r, r
+  card:SetAlpha(1)
+  return card
+end
+
+local function closeCard(card)
+  if GameTooltip:IsOwned(card.status) then hideTooltip() end
+  for _, pick in pairs(card.picks) do
+    if GameTooltip:IsOwned(pick) then hideTooltip() end
+    pick.roll = nil
+  end
+  card:Hide()
+  card:SetScript("OnUpdate", nil)
+  card.roll, card.status.roll, card.result = nil, nil, nil
+end
+
+function showResult(r, result)
+  local card = holdCard(r)
+  if not card then return end
+  if GameTooltip:IsOwned(card.status) then hideTooltip() end
+  card.result = result
+  card.status:SetText(result)
+  card.status:EnableMouse(false)
+  -- The result sits on the roll frame's own background: the empty timer bar goes away.
+  if card.bar then card.bar:Hide() end
+  C_Timer.After(GroupLootForeverDB.resultDuration, function()
+    if card.roll ~= r then return end
+    local elapsed = 0
+    card:SetScript("OnUpdate", function(self, dt)
+      elapsed = elapsed + dt
+      if elapsed >= FADE_TIME then
+        closeCard(self)
+        refresh()
+      else
+        self:SetAlpha(1 - elapsed / FADE_TIME)
+      end
+    end)
+  end)
+end
+
+local function showCardPicks(card)
+  local r = card.roll
+  local mine = r.choice[myName()]
+  for key, pick in pairs(card.picks) do
+    local n = #addon.names(r, key)
+    pick.roll = r
+    if n > 0 then
+      pick.badge:SetText(n)
+      pick.badge:Show()
+    else
+      pick.badge:Hide()
+    end
+    pick:SetAlpha((mine and mine ~= key) and 0.4 or 1)
+    if GameTooltip:IsOwned(pick) then
+      if n > 0 then showNames(pick) else hideTooltip() end
+    end
+  end
+end
+
+local function placeCard(card, occupied)
+  local r, rect = card.roll, card.roll.rect
+  local y = rect.y
+  -- A newly opened native roll can reuse this slot. Keep it clickable by moving the card up.
+  local moved
+  repeat
+    moved = false
+    for _, o in ipairs(occupied) do
+      if o.id ~= r.id and math.abs(rect.x - o.x) < (rect.w + o.w) / 2
+        and y < o.y + o.h + 6 and y + rect.h + 6 > o.y then
+        y = o.y + o.h + 6
+        moved = true
+      end
+    end
+  until not moved
+  occupied[#occupied + 1] = { x = rect.x, y = y, w = rect.w, h = rect.h, id = r.id }
+  card:SetScale(rect.scale)
+  card:SetSize(rect.w / rect.scale, rect.h / rect.scale)
+  card:ClearAllPoints()
+  card:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", rect.x / rect.scale, y / rect.scale)
+  card:Show()
+end
+
 -- The game's roll frame ---------------------------------------------------------------
 
 local function rollFrames()
@@ -355,14 +600,6 @@ local function rollFrames()
     for _, f in pairs(c.rollFrames) do add(f) end
   end
   return list
-end
-
-local function findButton(frame, key)
-  local box = frame.LootButtonContainer
-  if type(box) == "table" and type(box[key]) == "table" then return box[key] end
-  if type(frame[key]) == "table" then return frame[key] end
-  local name = frame.GetName and frame:GetName()
-  return name and type(_G[name .. key]) == "table" and _G[name .. key] or nil
 end
 
 local function frameRoll(frame)
@@ -414,16 +651,35 @@ local function decorate(frame)
     d.pending:Hide()
   end
   frame:HookScript("OnShow", function() refresh() end)
-  frame:HookScript("OnHide", function() refresh() end)
+  frame:HookScript("OnHide", function()
+    local r = d.roll
+    if r then r.dismissed = true end
+    refresh()
+    -- The native container can move the remaining frames after OnHide returns.
+    if GroupLootForeverDB.showResults then C_Timer.After(0, refresh) end
+  end)
   decorated[frame] = d
   return d
 end
 
 function refresh()
+  local occupied, active = {}, {}
   for _, frame in ipairs(rollFrames()) do
     local d = decorate(frame)
     local r = frameRoll(frame)
-    if r and frame ~= GroupLootForeverTestFrame then seeRollFrame(frame) end
+    d.roll = r
+    if frame:IsShown() then
+      local rect = rollRect(frame)
+      if rect then
+        rect.id = frame.rollID
+        occupied[#occupied + 1] = rect
+        if r then
+          r.rect, r.source, r.dismissed = rect, frame, false
+          if frame ~= GroupLootForeverTestFrame then GroupLootForeverDB.rollAt = { rect.x, rect.y } end
+        end
+      end
+    end
+    if r then active[r] = true end
     for key, badge in pairs(d.badges) do
       local n = r and #addon.names(r, key) or 0
       if n > 0 then
@@ -444,6 +700,30 @@ function refresh()
       end
     end
   end
+  for _, r in ipairs(rolls) do
+    if r.dismissed then
+      active[r] = true
+      holdCard(r)
+    end
+  end
+  for _, card in ipairs(cards) do
+    if card.roll then
+      if not GroupLootForeverDB.showResults or (not active[card.roll] and not card.result) then
+        closeCard(card)
+      else
+        if not card.result then
+          local n = #addon.names(card.roll, "pending")
+          card.status:SetText(n > 0 and format("Waiting for rolls (%d)", n) or "Waiting for result")
+          card.status:EnableMouse(n > 0)
+          if GameTooltip:IsOwned(card.status) then
+            if n > 0 then showNames(card.status) else hideTooltip() end
+          end
+        end
+        showCardPicks(card)
+        placeCard(card, occupied)
+      end
+    end
+  end
 end
 
 -- /glf test: a made-up roll, on a copy of the game's roll frame, so it looks like the real
@@ -451,9 +731,8 @@ end
 -- inherited node"), so the copy is cloned from GroupLootFrame1, part by part: every shown
 -- texture (same atlas, or file and tex coords, same draw layer), font string and child
 -- frame, with the same sizes and anchors, and the same keys (.Name, .IconFrame.Icon,
--- .LootButtonContainer.NeedButton...). Nothing of the game's runs on it. A click on a
--- button closes it, as the game does when you pick. Without GroupLootFrame1 there is
--- nothing to show the test on.
+-- .LootButtonContainer.NeedButton...). Nothing of the game's runs on it. A click simulates
+-- a pick followed by a result. Without GroupLootFrame1 there is nothing to show it on.
 local testFrame -- nil: not built yet; false: nothing to copy
 local TEST_ICON = "Interface\\Icons\\INV_Sword_04"
 local TEST_ITEM = "Electrocutioner Leg"
@@ -465,7 +744,7 @@ local function copySize(c, o)
   if w and h and w > 0 and h > 0 then c:SetSize(w, h) end
 end
 
-local function cloneFrame(src, name)
+function cloneFrame(src, name)
   local map, made = {}, {}
   local function region(r, parent)
     if not r:IsShown() then return end
@@ -553,7 +832,6 @@ local function makeTestFrame()
   for key, name in pairs(BUTTONS) do
     local b = findButton(f, name)
     if b then
-      b:SetScript("OnClick", function() f:Hide() end)
       b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(LABEL[key].label)
@@ -624,27 +902,78 @@ local TEST = {
 }
 local function testRoll()
   local r = { id = "test", name = TEST_ITEM, quality = 3,
-    texture = TEST_ICON, who = {}, choice = {}, class = {}, level = {} }
+    texture = TEST_ICON, who = {}, choice = {}, class = {}, level = {},
+    total = TEST_TIME, ends = GetTime() + TEST_TIME }
   for _, t in ipairs(TEST) do
     r.who[t[1]], r.class[t[1]], r.level[t[1]], r.choice[t[1]] = true, t[2], t[3], t[4]
   end
   for _, x in ipairs(rolls) do
     if x.id == "test" then finish(x, "test again") break end
   end
+  local f = makeTestFrame()
+  if f then f:Hide() end
+  for _, card in ipairs(cards) do
+    if card.roll and card.roll.id == "test" then closeCard(card) end
+  end
   tinsert(rolls, r)
   C_Timer.After(TEST_TIME, function()
-    if testFrame then testFrame:Hide() end
-    finish(r, "test over")
+    for _, active in ipairs(rolls) do
+      if active == r then
+        finish(r, "test over")
+        if f then f:Hide() end
+        break
+      end
+    end
   end)
-  local f = makeTestFrame()
   if f then
     atRollFrames(f)
     f.rollID = "test"
+    for key, name in pairs(BUTTONS) do
+      local button = findButton(f, name)
+      if button then
+        button:SetScript("OnClick", function()
+          local me = myName()
+          r.who[me], r.choice[me] = true, key
+          r.class[me], r.level[me] = select(2, UnitClass("player")), UnitLevel("player")
+          f:Hide()
+          if GroupLootForeverDB.showResults then
+            C_Timer.After(2, function() finish(r, "test", addon.winner(r, "Thrall")) end)
+          end
+        end)
+      end
+    end
     f:Show()
   end
   refresh()
 end
 addon.testRoll = testRoll
+
+local function setShowResults(value)
+  GroupLootForeverDB.showResults = value
+  refresh()
+end
+
+local function setResultDuration(value)
+  if type(value) ~= "number" or value ~= value then value = RESULT_TIME end
+  GroupLootForeverDB.resultDuration = math.max(RESULT_MIN, math.min(RESULT_MAX, math.floor(value + 0.5)))
+end
+
+local function registerSettings()
+  if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterProxySetting
+    and Settings.CreateCheckbox and Settings.RegisterAddOnCategory) then return end
+  local category = Settings.RegisterVerticalLayoutCategory("Group Loot Forever")
+  local setting = Settings.RegisterProxySetting(category, RESULT_SETTING, "boolean",
+    "Show roll results", true, function() return GroupLootForeverDB.showResults end, setShowResults)
+  Settings.CreateCheckbox(category, setting, "Keep the loot roll visible after your pick and show who won.")
+  if Settings.CreateSliderOptions and Settings.CreateSlider then
+    local duration = Settings.RegisterProxySetting(category, DURATION_SETTING, "number",
+      "Result duration (seconds)", RESULT_TIME, function() return GroupLootForeverDB.resultDuration end, setResultDuration)
+    local options = Settings.CreateSliderOptions(RESULT_MIN, RESULT_MAX, 1)
+    if MinimalSliderWithSteppersMixin then options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right) end
+    Settings.CreateSlider(category, duration, options, "How long the winner stays visible before the roll fades out.")
+  end
+  Settings.RegisterAddOnCategory(category)
+end
 
 -- Events ----------------------------------------------------------------------------
 
@@ -655,6 +984,8 @@ events:SetScript("OnEvent", function(_, event, ...)
     if ... ~= "GroupLootForever" then return end
     GroupLootForeverDB = GroupLootForeverDB or {}
     if type(GroupLootForeverDB.log) ~= "table" then GroupLootForeverDB.log = {} end
+    if GroupLootForeverDB.showResults == nil then GroupLootForeverDB.showResults = true end
+    setResultDuration(GroupLootForeverDB.resultDuration)
     local version = C_AddOns.GetAddOnMetadata("GroupLootForever", "Version")
     local _, build = GetBuildInfo()
     log("loaded addon %s client build %s", version, build)
@@ -668,6 +999,8 @@ events:SetScript("OnEvent", function(_, event, ...)
     if GetActiveLootRollIDs then
       for _, id in ipairs(GetActiveLootRollIDs() or {}) do startRoll(id) end
     end
+    local ok, err = pcall(registerSettings)
+    if not ok then log("settings error %s", err) end
   elseif event == "START_LOOT_ROLL" then
     startRoll(...)
     -- The game may open its frame for this roll after this handler: look again.
@@ -679,6 +1012,9 @@ events:SetScript("OnEvent", function(_, event, ...)
     for i = #rolls, 1, -1 do
       if rolls[i].id ~= "test" then finish(rolls[i], "cancel all") end
     end
+    for _, card in ipairs(cards) do
+      if card.roll and card.roll.id ~= "test" then closeCard(card) end
+    end
   elseif event == "CHAT_MSG_LOOT" then
     onChat(...)
   elseif event == "LOOT_HISTORY_UPDATE_DROP" then
@@ -688,6 +1024,9 @@ events:SetScript("OnEvent", function(_, event, ...)
     if not IsInGroup() then
       for i = #rolls, 1, -1 do
         if rolls[i].id ~= "test" then tremove(rolls, i) end
+      end
+      for _, card in ipairs(cards) do
+        if card.roll and card.roll.id ~= "test" then closeCard(card) end
       end
     end
     refresh()
@@ -716,7 +1055,11 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     GroupLootForeverDB.debug = not GroupLootForeverDB.debug
     say("detailed logging " .. (GroupLootForeverDB.debug and "on." or "off.")
       .. " /reload saves the roll log.")
+  elseif msg == "results on" or msg == "results off" then
+    setShowResults(msg == "results on")
+    if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(RESULT_SETTING) end
+    say("roll results " .. (GroupLootForeverDB.showResults and "on." or "off."))
   else
-    say("/glf test (show a test roll), /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf test (show a test roll), /glf results on|off, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

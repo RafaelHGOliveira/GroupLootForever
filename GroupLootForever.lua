@@ -889,6 +889,8 @@ function addon.dump(obj, path, depth)
     end
     if t == "Texture" then
       s = s .. " atlas=" .. tostring(o:GetAtlas()) .. " file=" .. tostring(o:GetTexture())
+      local layer, sub = o:GetDrawLayer()
+      s = s .. format(" layer=%s/%s", tostring(layer), tostring(sub))
     elseif t == "FontString" then
       s = s .. " font=" .. tostring(o:GetFontObject() and o:GetFontObject():GetName())
     end
@@ -1072,6 +1074,7 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     -- The real roll frame and the test copy, part by part, into the debug log.
     addon.dump(GroupLootFrame1, "GroupLootFrame1", 3)
     addon.dump(GroupLootForeverTestFrame, "GroupLootForeverTestFrame", 3)
+    for i, card in ipairs(cards) do addon.dump(card, "card" .. i, 3) end
     addon.dump(GroupLootContainer, "GroupLootContainer", 0)
     say("roll frames written to the debug log: /reload saves it.")
   elseif msg == "debug" then

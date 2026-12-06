@@ -413,6 +413,18 @@ local function syncTexture(to, from)
   end)
 end
 
+local function copyTexture(c, r)
+  local atlas = r:GetAtlas()
+  if atlas then
+    c:SetAtlas(atlas)
+  else
+    c:SetTexture(r:GetTexture())
+    c:SetTexCoord(r:GetTexCoord())
+  end
+  c:SetVertexColor(r:GetVertexColor())
+  c:SetBlendMode(r:GetBlendMode())
+end
+
 -- Read-only copies of the game's roll frame, cloned like the /glf test one and kept outside
 -- the game's frame pool: the same item, buttons and timer, the count on each button (names
 -- on hover), the buttons you did not pick dimmed, and the state on the timer bar. Reused
@@ -473,6 +485,23 @@ local function newCard(source, layout)
     card.status:SetHeight(14)
   end
   card.bar = bar
+  -- The frame's background stops above the timer bar, so the result, with the bar hidden,
+  -- had nothing under it (2026-12-06). A copy of the background, stretched down to the
+  -- bar's bottom, stands in for it while the result shows.
+  local bg = type(card.Background) == "table" and card.Background or nil
+  if bar and bg then
+    local ok, err = pcall(function()
+      local layer, sub = bg:GetDrawLayer()
+      local fill = card:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
+      copyTexture(fill, bg)
+      fill:SetPoint("TOPLEFT", bg, "TOPLEFT")
+      fill:SetPoint("TOPRIGHT", bg, "TOPRIGHT")
+      fill:SetPoint("BOTTOM", bar, "BOTTOM")
+      fill:Hide()
+      card.fill = fill
+    end)
+    if not ok then log("card background copy failed: %s", err) end
+  end
   return card
 end
 
@@ -504,6 +533,7 @@ local function holdCard(r)
     card.bar:SetValue(r.ends and math.max(0, (r.ends - GetTime()) / r.total) or 1)
   end
   if card.bar and not card.result then card.bar:Show() end
+  if card.fill and not card.result then card.fill:Hide(); card.Background:Show() end
   card.roll, card.status.roll = r, r
   card:SetAlpha(1)
   return card
@@ -529,6 +559,7 @@ function showResult(r, result)
   card.status:EnableMouse(false)
   -- The result sits on the roll frame's own background: the empty timer bar goes away.
   if card.bar then card.bar:Hide() end
+  if card.fill then card.Background:Hide(); card.fill:Show() end
   C_Timer.After(GroupLootForeverDB.resultDuration, function()
     if card.roll ~= r then return end
     local elapsed = 0
@@ -752,15 +783,7 @@ function cloneFrame(src, name)
     if t == "Texture" then
       local layer, sub = r:GetDrawLayer()
       c = parent:CreateTexture(nil, layer, nil, sub)
-      local atlas = r:GetAtlas()
-      if atlas then
-        c:SetAtlas(atlas)
-      else
-        c:SetTexture(r:GetTexture())
-        c:SetTexCoord(r:GetTexCoord())
-      end
-      c:SetVertexColor(r:GetVertexColor())
-      c:SetBlendMode(r:GetBlendMode())
+      copyTexture(c, r)
     elseif t == "FontString" then
       c = parent:CreateFontString(nil, (r:GetDrawLayer()))
       c:SetFontObject(r:GetFontObject() or GameFontNormal)

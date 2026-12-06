@@ -131,6 +131,7 @@ UIParent = newFrame()
 templates = {}
 local function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
+  f.Background = newFrame(f)
   f.Timer = newFrame(f)
   for _, k in ipairs(KEYS) do
     local b = newFrame(f.LootButtonContainer)
@@ -486,13 +487,17 @@ def _():
       local card = heldCard(1)
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_NEED, 7, "Thrall", 87, link(100)))
       local same = heldCard(1) == card and not card.status.mouse and not visible(card.bar)
-      local before = card:GetAlpha()
+      local filled = visible(card.fill) and not visible(card.Background) and card.fill.point[2] == card.bar
+      local text, before = card.status.text, card:GetAlpha()
       runTimer(10)
       card.scripts.OnUpdate(card, 0.2)
       local fading = card:GetAlpha()
       card.scripts.OnUpdate(card, 0.25)
-      return { same, card.status.text, before, fading, heldCard(1) == nil }'''))
-    assert out == [True, "Winner: |cff0070ddThrall|r (34)", 1, 0.5, True], out
+      local gone = heldCard(1) == nil
+      fire("START_LOOT_ROLL", 2, 60000); openFrame(2); closeFrame()
+      local reused = heldCard(2) == card and visible(card.Background) and not visible(card.fill)
+      return { same, filled, text, before, fading, gone, reused }'''))
+    assert out == [True, True, "Winner: |cff0070ddThrall|r (34)", 1, 0.5, True, True], out
 
 
 @case("the winner can arrive while the native frame is still visible; all-pass can arrive after it closes")

@@ -130,7 +130,7 @@ UIParent = newFrame()
 -- The game's templates this client has; CreateFrame with another one raises an error.
 -- Forever has no GroupLootFrameTemplate (seen in game, 2026-11-22).
 templates = {}
-local function rollFrame(f)
+function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
   f.Background = newFrame(f)
   f.Timer = newFrame(f)
@@ -540,6 +540,62 @@ def _():
       fire("CANCEL_ALL_LOOT_ROLLS")
       return { shifted, first, second, heldCard(1) == nil, heldCard(2) == nil }'''))
     assert out == [253, 180, 253, True, True], out
+
+
+@case("three rolls at once: as you pick, the game closes frames and slides the rest down; "
+      "no card covers a game frame or another card, and each result lands on its own card")
+def _():
+    out = table(run(r'''
+      items[1], items[2], items[3] = 100, 200, 300
+      -- The game stacks its frames 73 apart from 180 and slides them down when one closes.
+      local f = { GroupLootFrame1 }
+      for i = 2, 3 do
+        f[i] = rollFrame(CreateFrame("Frame", "GroupLootFrame" .. i, UIParent))
+        f[i].scripts.OnShow = nil
+        f[i].shown = false
+        f[i]:SetSize(277, 67)
+      end
+      function GroupLootFrame1:GetBottom() return rawget(self, "point") and self.point[5] or 180 end
+      local function slot(frame, n) frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 180 + 73 * (n - 1)) end
+      local function open(frame, id, n) frame.rollID = id; slot(frame, n); frame:Show() end
+      for i = 1, 3 do fire("START_LOOT_ROLL", i, 60000); open(f[i], i, i) end
+      -- Whether any two shown are closer than 73, then the bottoms of game frame 1, card 1,
+      -- frame 2, card 2, frame 3, card 3 (false when not shown).
+      local function layout()
+        local ys, out = {}, { false }
+        for i = 1, 3 do
+          local c = heldCard(i)
+          local fy, cy = visible(f[i]) and f[i].point[5], c and c.point[5]
+          tinsert(out, fy or false); tinsert(out, cy or false)
+          if fy then tinsert(ys, fy) end
+          if cy then tinsert(ys, cy) end
+        end
+        table.sort(ys)
+        for k = 2, #ys do if ys[k] - ys[k - 1] < 73 then out[1] = true end end
+        return out
+      end
+      -- The addon looks again on the next frame (its zero-second timer), after the slide.
+      local function nextFrame()
+        for i = #timers, 1, -1 do
+          if timers[i].t == 0 then table.remove(timers, i).fn() end
+        end
+      end
+      -- You pick on the middle roll: its frame closes, the top one slides into its slot.
+      f[2]:Hide(); slot(f[3], 2); nextFrame()
+      local a = layout()
+      -- Then on the bottom one: frame 3 slides to the bottom slot.
+      f[1]:Hide(); slot(f[3], 1); nextFrame()
+      local b2 = layout()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(200)))
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_ALL_PASSED, 8, link(100)))
+      local results = { heldCard(1).status.text, heldCard(2).status.text, visible(f[3]) and f[3].rollID }
+      return { a, b2, results }'''))
+    # Middle pick: frame 3 in slot 2, card 2 up in slot 3. Bottom pick: frame 3 in slot 1,
+    # cards above it, placed in the order they were made: card 2 keeps slot 2, card 1 goes
+    # to slot 3.
+    assert out[0] == [False, 180, False, False, 326, 253, False], out
+    assert out[1] == [False, False, 326, False, 253, 180, False], out
+    assert out[2] == ["Everyone passed", "Winner: |cff0070ddThrall|r (34)", 3], out
 
 
 @case("a saved off setting stays off, and the option can be changed mid-roll")

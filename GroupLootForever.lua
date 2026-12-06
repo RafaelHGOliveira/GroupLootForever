@@ -756,7 +756,18 @@ function refresh()
       holdCard(r)
     end
   end
-  for _, card in ipairs(cards) do
+  -- Placed from the lowest slot up, so cards pushed up by the game's frames keep the order
+  -- their rolls had in the game's stack (ties: the older card first).
+  local order, index = {}, {}
+  for i, card in ipairs(cards) do
+    order[i], index[card] = card, i
+  end
+  table.sort(order, function(a, b)
+    local ya, yb = a.roll and a.roll.rect and a.roll.rect.y or 0, b.roll and b.roll.rect and b.roll.rect.y or 0
+    if ya ~= yb then return ya < yb end
+    return index[a] < index[b]
+  end)
+  for _, card in ipairs(order) do
     if card.roll then
       if not GroupLootForeverDB.showResults or (not active[card.roll] and not card.result) then
         closeCard(card)

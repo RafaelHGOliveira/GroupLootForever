@@ -591,10 +591,9 @@ def _():
       local results = { heldCard(1).status.text, heldCard(2).status.text, visible(f[3]) and f[3].rollID }
       return { a, b2, results }'''))
     # Middle pick: frame 3 in slot 2, card 2 up in slot 3. Bottom pick: frame 3 in slot 1,
-    # cards above it, placed in the order they were made: card 2 keeps slot 2, card 1 goes
-    # to slot 3.
+    # cards above it in their rolls' order: card 1 in slot 2, card 2 in slot 3.
     assert out[0] == [False, 180, False, False, 326, 253, False], out
-    assert out[1] == [False, False, 326, False, 253, 180, False], out
+    assert out[1] == [False, False, 253, False, 326, 180, False], out
     assert out[2] == ["Everyone passed", "Winner: |cff0070ddThrall|r (34)", 3], out
 
 

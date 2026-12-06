@@ -117,6 +117,7 @@ function M:SetWidth(w) self.width = w end
 function M:GetWidth() return self.width end
 function M:SetSize(w, h) self.width, self.height = w, h end
 function M:GetSize() return self.width, self.height or 0 end
+function M:SetTexCoord(...) self.tc = { ... } end
 function M:SetAlpha(a) self.alpha = a end
 function M:GetAlpha() return self.alpha or 1 end
 function M:EnableMouse(enabled) self.mouse = enabled end
@@ -485,9 +486,21 @@ def _():
     out = table(run(r'''
       items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
       local card = heldCard(1)
+      -- The game's geometry: the background 277x67 on its file's coords 0.25..0.5 x 0.5..1,
+      -- the timer bar 190x7 at 3,2 from its bottom left.
+      local bg, bar = card.Background, card.bar
+      function bg:GetLeft() return 100 end; function bg:GetRight() return 377 end
+      function bg:GetTop() return 267 end; function bg:GetBottom() return 200 end
+      function bg:GetTexCoord() return 0.25, 0.5, 0.25, 1, 0.5, 0.5, 0.5, 1 end
+      function bar:GetLeft() return 103 end; function bar:GetRight() return 293 end
+      function bar:GetTop() return 209 end
+      local hiddenBefore = not visible(card.fill)
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_NEED, 7, "Thrall", 87, link(100)))
       local same = heldCard(1) == card and not card.status.mouse and not visible(card.bar)
-      local filled = visible(card.fill) and not visible(card.Background) and card.fill.point[2] == card.bar
+      local tc = card.fill.tc
+      local filled = hiddenBefore and visible(card.fill) and visible(card.Background)
+      local cut = { math.floor(tc[1] * 1108 + 0.5), math.floor(tc[2] * 1108 + 0.5),
+        math.floor(tc[3] * 134 + 0.5), math.floor(tc[4] * 134 + 0.5) }
       local text, before = card.status.text, card:GetAlpha()
       runTimer(10)
       card.scripts.OnUpdate(card, 0.2)
@@ -495,9 +508,10 @@ def _():
       card.scripts.OnUpdate(card, 0.25)
       local gone = heldCard(1) == nil
       fire("START_LOOT_ROLL", 2, 60000); openFrame(2); closeFrame()
-      local reused = heldCard(2) == card and visible(card.Background) and not visible(card.fill)
-      return { same, filled, text, before, fading, gone, reused }'''))
-    assert out == [True, True, "Winner: |cff0070ddThrall|r (34)", 1, 0.5, True, True], out
+      local reused = heldCard(2) == card and not visible(card.fill)
+      return { same, filled, cut, text, before, fading, gone, reused }'''))
+    assert out == [True, True, [280, 470, 119, 123], "Winner: |cff0070ddThrall|r (34)", 1, 0.5,
+                   True, True], out
 
 
 @case("the winner can arrive while the native frame is still visible; all-pass can arrive after it closes")

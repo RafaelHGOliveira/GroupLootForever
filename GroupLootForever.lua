@@ -485,24 +485,42 @@ local function newCard(source, layout)
     card.status:SetHeight(14)
   end
   card.bar = bar
-  -- The frame's background stops above the timer bar, so the result, with the bar hidden,
-  -- had nothing under it (2026-12-06). A copy of the background, stretched down to the
-  -- bar's bottom, stands in for it while the result shows.
+  -- The frame's background art (file 609618) has a hole, with an outline, where the timer
+  -- bar sits; the bar's own background fills it, a colour the copy loses. With the bar
+  -- hidden the result sat on nothing (2026-12-06), so a fill over the bar shows a band of
+  -- the background cut from just above the hole (see fitFill).
   local bg = type(card.Background) == "table" and card.Background or nil
   if bar and bg then
     local ok, err = pcall(function()
       local layer, sub = bg:GetDrawLayer()
-      local fill = card:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
+      local fill = card:CreateTexture(nil, layer or "BACKGROUND", nil, math.min((sub or 0) + 1, 7))
       copyTexture(fill, bg)
-      fill:SetPoint("TOPLEFT", bg, "TOPLEFT")
-      fill:SetPoint("TOPRIGHT", bg, "TOPRIGHT")
-      fill:SetPoint("BOTTOM", bar, "BOTTOM")
+      fill:SetAllPoints(bar)
       fill:Hide()
       card.fill = fill
     end)
     if not ok then log("card background copy failed: %s", err) end
   end
   return card
+end
+
+-- Points the fill at the background 2 to 6 px above the bar's top: below the item name's
+-- box and above the hole's outline, plain in the art. Needs the card placed on screen;
+-- until then the fill stays hidden.
+local function fitFill(card)
+  local fill, bg, bar = card.fill, card.Background, card.bar
+  if not fill then return end
+  local ok, fit = pcall(function()
+    local L, T, R, B = bg:GetLeft(), bg:GetTop(), bg:GetRight(), bg:GetBottom()
+    local l, t, r = bar:GetLeft(), bar:GetTop(), bar:GetRight()
+    if not (L and T and R and B and l and t and r) or R <= L or T <= B then return false end
+    local ulx, uly, _, _, _, _, lrx, lry = bg:GetTexCoord()
+    local function u(x) return ulx + (lrx - ulx) * (x - L) / (R - L) end
+    local function v(y) return uly + (lry - uly) * (T - y) / (T - B) end
+    fill:SetTexCoord(u(l), u(r), v(t + 6), v(t + 2))
+    return true
+  end)
+  if ok and fit then fill:Show() else fill:Hide() end
 end
 
 local function holdCard(r)
@@ -533,7 +551,7 @@ local function holdCard(r)
     card.bar:SetValue(r.ends and math.max(0, (r.ends - GetTime()) / r.total) or 1)
   end
   if card.bar and not card.result then card.bar:Show() end
-  if card.fill and not card.result then card.fill:Hide(); card.Background:Show() end
+  if card.fill and not card.result then card.fill:Hide() end
   card.roll, card.status.roll = r, r
   card:SetAlpha(1)
   return card
@@ -559,7 +577,7 @@ function showResult(r, result)
   card.status:EnableMouse(false)
   -- The result sits on the roll frame's own background: the empty timer bar goes away.
   if card.bar then card.bar:Hide() end
-  if card.fill then card.Background:Hide(); card.fill:Show() end
+  fitFill(card)
   C_Timer.After(GroupLootForeverDB.resultDuration, function()
     if card.roll ~= r then return end
     local elapsed = 0
@@ -615,6 +633,7 @@ local function placeCard(card, occupied)
   card:ClearAllPoints()
   card:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", rect.x / rect.scale, y / rect.scale)
   card:Show()
+  if card.result then fitFill(card) end
 end
 
 -- The game's roll frame ---------------------------------------------------------------

@@ -481,6 +481,29 @@ local function newCard(source, layout)
       card.picks[key] = b
     end
   end
+  -- The game's icon shows the item from the roll id, gone once you pick: the copy's icon
+  -- shows it, and Shift-click links it, from the link kept when the roll started.
+  local icon = type(card.IconFrame) == "table" and card.IconFrame or nil
+  if icon then
+    local function rollLink()
+      local link = card.roll and card.roll.link
+      if type(link) == "string" and not secret(link) then return link end
+    end
+    icon:EnableMouse(true)
+    icon:SetScript("OnEnter", function(self)
+      local link = rollLink()
+      if not link then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetHyperlink(link)
+      GameTooltip:Show()
+    end)
+    icon:SetScript("OnLeave", hideTooltip)
+    icon:SetScript("OnMouseUp", function()
+      local link = rollLink()
+      if link then HandleModifiedItemClick(link) end
+    end)
+    card.icon = icon
+  end
   local bar = type(card.Timer) == "table" and card.Timer or nil
   card.status = CreateFrame("Button", nil, card)
   card.status:SetNormalFontObject("GameFontHighlightSmall")
@@ -577,7 +600,7 @@ local function holdCard(r)
 end
 
 local function closeCard(card)
-  if GameTooltip:IsOwned(card.status) then hideTooltip() end
+  if GameTooltip:IsOwned(card.status) or (card.icon and GameTooltip:IsOwned(card.icon)) then hideTooltip() end
   for _, pick in pairs(card.picks) do
     if GameTooltip:IsOwned(pick) then hideTooltip() end
     pick.roll = nil

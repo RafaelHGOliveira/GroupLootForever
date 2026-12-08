@@ -133,6 +133,7 @@ UIParent = newFrame()
 templates = { BasicFrameTemplateWithInset = true, UICheckButtonTemplate = true, UIPanelButtonTemplate = true }
 function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
+  f.IconFrame = newFrame(f)
   f.Background = newFrame(f)
   f.Timer = newFrame(f)
   for _, k in ipairs(KEYS) do
@@ -176,6 +177,9 @@ function GameTooltip:SetOwner(owner) self.owner = owner; self.lines = {} end
 function GameTooltip:IsOwned(owner) return rawget(self, "owner") == owner end
 function GameTooltip:AddLine(t) tinsert(self.lines, t) end
 function GameTooltip:Hide() self.owner = nil end
+function GameTooltip:SetHyperlink(l) tinsert(self.lines, l) end
+linked = {}
+function HandleModifiedItemClick(l) tinsert(linked, l) end
 
 -- The game's roll frame, Mainline layout: hidden until a roll opens it. Each button's own
 -- OnEnter shows a tooltip with the button's name, as the game does.
@@ -532,6 +536,28 @@ def _():
       return { same, filled, cut, text, before, fading, gone, reused }'''))
     assert out == [True, True, [280, 470, 119, 123], "Winner: |cff0070ddThrall|r (34)", 1, 0.5,
                    True, True], out
+
+
+@case("the held roll's icon shows the item tooltip and Shift-click links it, before and after the result")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      local icon = heldCard(1).IconFrame
+      local function hover()
+        GameTooltip.lines, GameTooltip.owner = {}, nil
+        icon.scripts.OnEnter(icon)
+        return GameTooltip:IsOwned(icon) and GameTooltip.lines[1]
+      end
+      local waiting = hover()
+      icon.scripts.OnMouseUp(icon)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_NEED, 7, "Thrall", 87, link(100)))
+      local result = hover()
+      runTimer(4); local card = heldCard(1)
+      card.scripts.OnUpdate(card, 1)
+      return { icon.mouse, waiting, linked[1], result, GameTooltip.owner == nil }'''))
+    assert out == [True, "|cff1eff00|Hitem:100::::::::32:::::|h[item100]|h|r",
+                   "|cff1eff00|Hitem:100::::::::32:::::|h[item100]|h|r",
+                   "|cff1eff00|Hitem:100::::::::32:::::|h[item100]|h|r", True], out
 
 
 @case("the winner can arrive while the native frame is still visible; all-pass can arrive after it closes")

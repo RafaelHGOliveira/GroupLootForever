@@ -614,21 +614,80 @@ def _():
 @case("the AddOns checkbox is on by default and writes the same saved setting")
 def _():
     out = table(run(r'''
+      local setting = settings.GroupLootForeverShowResults
       local before = setting.get()
       setting.set(false)
       return { setting.default, before, setting.get(), GroupLootForeverDB.showResults, registered }''',
         setup=r'''
+          settings = {}
           Settings = {
             RegisterVerticalLayoutCategory = function(name) return name end,
-            RegisterProxySetting = function(_, _, _, _, default, get, set)
-              setting = { default = default, get = get, set = set }
-              return setting
+            RegisterProxySetting = function(_, variable, _, _, default, get, set)
+              settings[variable] = { default = default, get = get, set = set }
+              return settings[variable]
             end,
             CreateCheckbox = function() end,
             RegisterAddOnCategory = function(category) registered = category end,
           }
         '''))
     assert out == [True, True, False, False, "Group Loot Forever"], out
+
+
+@case("only my Need rolls: a Greed pick keeps no card; a Need pick gets one once your "
+      "chat line comes, and its result")
+def _():
+    out = table(run(r'''
+      items[1], items[2] = 100, 200
+      fire("START_LOOT_ROLL", 1, 60000); fire("START_LOOT_ROLL", 2, 60000)
+      openFrame(1); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
+      local greed = heldCard(1) == nil
+      openFrame(2); closeFrame()
+      local beforeLine = heldCard(2) == nil
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED_SELF, 8, link(200)))
+      local afterLine = heldCard(2) ~= nil
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 8, "Thrall", link(200)))
+      return { greed, beforeLine, afterLine, heldCard(1) == nil, heldCard(2).status.text }''',
+        setup=PARTY + "GroupLootForeverDB_seed = { needOnly = true }"))
+    assert out == [True, True, True, True, "Winner: |cff0070ddThrall|r (34)"], out
+
+
+@case("/glf results need turns results on for Need rolls only; on shows them all again")
+def _():
+    out = table(run(r'''
+      SlashCmdList.GROUPLOOTFOREVER("results need")
+      local need = { GroupLootForeverDB.showResults, GroupLootForeverDB.needOnly, chat[#chat] }
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_PASSED_SELF, 7, link(100)))
+      local hidden = heldCard(1) == nil
+      SlashCmdList.GROUPLOOTFOREVER("results on")
+      return { need[1], need[2], need[3]:find("only for your Need rolls", 1, true) ~= nil, hidden,
+        GroupLootForeverDB.needOnly, heldCard(1) ~= nil }''',
+        setup=PARTY + "GroupLootForeverDB_seed = { showResults = false }"))
+    assert out == [True, True, True, True, False, True], out
+
+
+@case("the Need-only checkbox is off by default and writes the saved setting")
+def _():
+    out = table(run(r'''
+      local setting = settings.GroupLootForeverNeedOnly
+      local before = setting.get()
+      setting.set(true)
+      return { setting.default, before, GroupLootForeverDB.needOnly }''',
+        setup=r'''
+          settings = {}
+          Settings = {
+            RegisterVerticalLayoutCategory = function(name) return name end,
+            RegisterProxySetting = function(_, variable, _, _, default, get, set)
+              settings[variable] = { default = default, get = get, set = set }
+              return settings[variable]
+            end,
+            CreateCheckbox = function() end,
+            RegisterAddOnCategory = function() end,
+          }
+        '''))
+    assert out == [False, False, True], out
 
 
 @case("the duration slider restores the saved value and controls when the next result fades")

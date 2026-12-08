@@ -46,6 +46,7 @@ local TEST_TIME = 30
 local RESULT_TIME, RESULT_MIN, RESULT_MAX, FADE_TIME = 4, 3, 30, 0.4
 local RESULT_SETTING = "GroupLootForeverShowResults"
 local DURATION_SETTING = "GroupLootForeverResultDuration"
+local NEED_SETTING = "GroupLootForeverNeedOnly"
 
 local CATS = {
   { key = "pending", label = "Pending", color = "ffd100" },
@@ -392,6 +393,13 @@ local function myName()
   return name and not secret(name) and name or "You"
 end
 
+-- Whether a roll keeps its card after your pick: results on, and with "Only my Need rolls",
+-- once your Need is known (your own chat line comes after the game closes its frame).
+local function keeps(r)
+  local db = GroupLootForeverDB
+  return db.showResults and (not db.needOnly or r.choice[myName()] == "need")
+end
+
 -- The buttons a roll frame shows, in CATS order: copies are reused only for the same set.
 local function buttonLayout(frame)
   local keys = {}
@@ -524,7 +532,7 @@ local function fitFill(card)
 end
 
 local function holdCard(r)
-  if not GroupLootForeverDB.showResults or not r.rect or type(r.source) ~= "table" then return end
+  if not keeps(r) or not r.rect or type(r.source) ~= "table" then return end
   for _, card in ipairs(cards) do
     if card.roll == r then return card end
   end
@@ -769,7 +777,7 @@ function refresh()
   end)
   for _, card in ipairs(order) do
     if card.roll then
-      if not GroupLootForeverDB.showResults or (not active[card.roll] and not card.result) then
+      if not keeps(card.roll) or (not active[card.roll] and not card.result) then
         closeCard(card)
       else
         if not card.result then
@@ -1008,6 +1016,11 @@ local function setShowResults(value)
   refresh()
 end
 
+local function setNeedOnly(value)
+  GroupLootForeverDB.needOnly = value
+  refresh()
+end
+
 local function setResultDuration(value)
   if type(value) ~= "number" or value ~= value then value = RESULT_TIME end
   GroupLootForeverDB.resultDuration = math.max(RESULT_MIN, math.min(RESULT_MAX, math.floor(value + 0.5)))
@@ -1020,6 +1033,9 @@ local function registerSettings()
   local setting = Settings.RegisterProxySetting(category, RESULT_SETTING, "boolean",
     "Show roll results", true, function() return GroupLootForeverDB.showResults end, setShowResults)
   Settings.CreateCheckbox(category, setting, "Keep the loot roll visible after your pick and show who won.")
+  local needOnly = Settings.RegisterProxySetting(category, NEED_SETTING, "boolean",
+    "Only my Need rolls", false, function() return GroupLootForeverDB.needOnly end, setNeedOnly)
+  Settings.CreateCheckbox(category, needOnly, "Keep the roll and show who won only for items you picked Need on.")
   if Settings.CreateSliderOptions and Settings.CreateSlider then
     local duration = Settings.RegisterProxySetting(category, DURATION_SETTING, "number",
       "Result duration (seconds)", RESULT_TIME, function() return GroupLootForeverDB.resultDuration end, setResultDuration)
@@ -1040,6 +1056,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     GroupLootForeverDB = GroupLootForeverDB or {}
     if type(GroupLootForeverDB.log) ~= "table" then GroupLootForeverDB.log = {} end
     if GroupLootForeverDB.showResults == nil then GroupLootForeverDB.showResults = true end
+    GroupLootForeverDB.needOnly = GroupLootForeverDB.needOnly == true
     setResultDuration(GroupLootForeverDB.resultDuration)
     local version = C_AddOns.GetAddOnMetadata("GroupLootForever", "Version")
     local _, build = GetBuildInfo()
@@ -1111,10 +1128,15 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     GroupLootForeverDB.debug = not GroupLootForeverDB.debug
     say("detailed logging " .. (GroupLootForeverDB.debug and "on." or "off.")
       .. " /reload saves the roll log.")
-  elseif msg == "results on" or msg == "results off" then
-    setShowResults(msg == "results on")
-    if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(RESULT_SETTING) end
-    say("roll results " .. (GroupLootForeverDB.showResults and "on." or "off."))
+  elseif msg == "results on" or msg == "results need" or msg == "results off" then
+    if msg ~= "results off" then setNeedOnly(msg == "results need") end
+    setShowResults(msg ~= "results off")
+    if Settings and Settings.NotifyUpdate then
+      Settings.NotifyUpdate(RESULT_SETTING)
+      Settings.NotifyUpdate(NEED_SETTING)
+    end
+    say("roll results " .. (not GroupLootForeverDB.showResults and "off."
+      or GroupLootForeverDB.needOnly and "on, only for your Need rolls." or "on."))
   elseif msg == "duration" or msg:match("^duration%s") then
     local n = tonumber(msg:match("^duration%s+(%S+)$"))
     if n then
@@ -1124,6 +1146,6 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     say(format("results stay %d seconds; /glf duration <%d-%d> changes it.",
       GroupLootForeverDB.resultDuration, RESULT_MIN, RESULT_MAX))
   else
-    say("/glf test (show a test roll), /glf results on|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf test (show a test roll), /glf results on|need|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

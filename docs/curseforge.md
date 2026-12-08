@@ -13,7 +13,7 @@ When an item drops in your group, the roll window only shows your own choice. Gr
 ## Commands
 
 - `/glf test`: a made-up roll for 30 seconds on a copy of the game's roll window, to see it all without a group; click a button to preview the held roll and the result
-- `/glf results on` or `/glf results off`: keep the roll after your pick and show the result, or not
+- `/glf results on`, `/glf results need` or `/glf results off`: keep the roll after your pick and show the result for every roll, only for the items you picked Need on, or never (also under **Options → AddOns → Group Loot Forever**)
 - `/glf duration 6`: how many seconds the result stays, 3 to 30 (4 by default)
 - `/glf debug`: turn the debug log on or off
 

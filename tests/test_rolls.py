@@ -128,8 +128,9 @@ function M:GetPoint()
 end
 UIParent = newFrame()
 -- The game's templates this client has; CreateFrame with another one raises an error.
--- Forever has no GroupLootFrameTemplate (seen in game, 2026-11-22).
-templates = {}
+-- Forever has no GroupLootFrameTemplate (seen in game, 2026-11-22); WeaponSwap's window
+-- uses the three above in game.
+templates = { BasicFrameTemplateWithInset = true, UICheckButtonTemplate = true, UIPanelButtonTemplate = true }
 function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
   f.Background = newFrame(f)
@@ -161,6 +162,10 @@ end
 function M:RegisterEvent(e) local r = rawget(self, "registered") or {}; r[e] = true; self.registered = r end
 function M:HookScript(what, fn) local h = rawget(self, "hooks") or {}; h[what] = fn; self.hooks = h end
 function M:GetFrameLevel() return 1 end
+function M:CreateFontString() return newFrame(self) end
+function M:SetChecked(v) self.checked = v end
+function M:GetChecked() return rawget(self, "checked") end
+UISpecialFrames = {}
 function M:GetObjectType() return "Frame" end
 function M:GetNumPoints() return rawget(self, "point") and 1 or 0 end
 function M:SetPoint(p, rel, rp, x, y) self.point = { p, rel, rp, x, y } end
@@ -215,6 +220,21 @@ function enter(k)
   local h = rawget(b, "hooks"); if h and h.OnEnter then h.OnEnter(b) end
   return GameTooltip.lines
 end
+
+-- Your click on a button of the game's frame: the game's own click hides the frame (its
+-- OnClick here is a guard, so the hide stands in for it), then the addon's hook runs.
+function click(k)
+  local b = rf().LootButtonContainer[k]
+  rf():Hide()
+  b.hooks.OnClick(b)
+end
+
+-- The minimap, 140 across, centred at 1200,700; the cursor for a drag.
+Minimap = CreateFrame("Frame", "Minimap", UIParent)
+Minimap:SetSize(140, 140)
+function Minimap:GetCenter() return 1200, 700 end
+cursor = { 0, 0 }
+function GetCursorPosition() return cursor[1], cursor[2] end
 
 -- History: [encounter:list] -> drop table.
 history = {}
@@ -597,97 +617,121 @@ def _():
     assert out[2] == ["Everyone passed", "Winner: |cff0070ddThrall|r (34)", 3], out
 
 
-@case("a saved off setting stays off, and the option can be changed mid-roll")
+SETTINGS_STUB = r"""
+  settings = {}
+  Settings = {
+    RegisterVerticalLayoutCategory = function(name) return name end,
+    RegisterProxySetting = function(_, variable, _, _, default, get, set)
+      settings[variable] = { default = default, get = get, set = set }
+      return settings[variable]
+    end,
+    CreateCheckbox = function() end,
+    RegisterAddOnCategory = function(category) registered = category end,
+  }
+"""
+
+
+@case("0.4.0's saved off setting turns both off, and /glf results changes them mid-roll")
 def _():
-    out = table(run(r'''
+    out = table(run(r"""
+      local db = GroupLootForeverDB
       items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
-      local off = heldCard(1) == nil and not GroupLootForeverDB.showResults
+      local off = { heldCard(1) == nil, db.resultsNeed, db.resultsGreed, db.showResults == nil }
       SlashCmdList.GROUPLOOTFOREVER("results on")
-      local enabled = heldCard(1) ~= nil
+      local on = { heldCard(1) ~= nil, db.resultsNeed, db.resultsGreed }
+      SlashCmdList.GROUPLOOTFOREVER("results greed")
+      local greed = { db.resultsNeed, db.resultsGreed, chat[#chat]:find("Greed only", 1, true) ~= nil }
+      SlashCmdList.GROUPLOOTFOREVER("results need")
+      local need = { db.resultsNeed, db.resultsGreed }
       SlashCmdList.GROUPLOOTFOREVER("results off")
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
-      return { off, enabled, heldCard(1) == nil, not GroupLootForeverDB.showResults }''',
+      return { off, on, greed, need, { heldCard(1) == nil, db.resultsNeed, db.resultsGreed } }""",
         setup=PARTY + "GroupLootForeverDB_seed = { showResults = false }"))
-    assert out == [True, True, True, True], out
+    assert out == [[True, False, False, True], [True, True, True], [False, True, True], [True, False],
+                   [True, False, False]], out
 
 
-@case("the AddOns checkbox is on by default and writes the same saved setting")
+@case("Need on, Greed off: a Greed click keeps no card, a Need click keeps one and its result; "
+      "a Pass keeps none even with both on")
 def _():
-    out = table(run(r'''
-      local setting = settings.GroupLootForeverShowResults
-      local before = setting.get()
-      setting.set(false)
-      return { setting.default, before, setting.get(), GroupLootForeverDB.showResults, registered }''',
-        setup=r'''
-          settings = {}
-          Settings = {
-            RegisterVerticalLayoutCategory = function(name) return name end,
-            RegisterProxySetting = function(_, variable, _, _, default, get, set)
-              settings[variable] = { default = default, get = get, set = set }
-              return settings[variable]
-            end,
-            CreateCheckbox = function() end,
-            RegisterAddOnCategory = function(category) registered = category end,
-          }
-        '''))
-    assert out == [True, True, False, False, "Group Loot Forever"], out
-
-
-@case("only my Need rolls: a Greed pick keeps no card; a Need pick gets one once your "
-      "chat line comes, and its result")
-def _():
-    out = table(run(r'''
-      items[1], items[2] = 100, 200
-      fire("START_LOOT_ROLL", 1, 60000); fire("START_LOOT_ROLL", 2, 60000)
-      openFrame(1); closeFrame()
-      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
+    out = table(run(r"""
+      items[1], items[2], items[3] = 100, 200, 300
+      for i = 1, 3 do fire("START_LOOT_ROLL", i, 60000) end
+      openFrame(1); click("GreedButton")
       local greed = heldCard(1) == nil
-      openFrame(2); closeFrame()
-      local beforeLine = heldCard(2) == nil
+      openFrame(2); click("NeedButton")
+      local need = heldCard(2) ~= nil
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED_SELF, 8, link(200)))
-      local afterLine = heldCard(2) ~= nil
-      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 7, "Thrall", link(100)))
       fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON, 8, "Thrall", link(200)))
-      return { greed, beforeLine, afterLine, heldCard(1) == nil, heldCard(2).status.text }''',
-        setup=PARTY + "GroupLootForeverDB_seed = { needOnly = true }"))
-    assert out == [True, True, True, True, "Winner: |cff0070ddThrall|r (34)"], out
-
-
-@case("/glf results need turns results on for Need rolls only; on shows them all again")
-def _():
-    out = table(run(r'''
-      SlashCmdList.GROUPLOOTFOREVER("results need")
-      local need = { GroupLootForeverDB.showResults, GroupLootForeverDB.needOnly, chat[#chat] }
-      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
-      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_PASSED_SELF, 7, link(100)))
-      local hidden = heldCard(1) == nil
+      local result = heldCard(2).status.text
       SlashCmdList.GROUPLOOTFOREVER("results on")
-      return { need[1], need[2], need[3]:find("only for your Need rolls", 1, true) ~= nil, hidden,
-        GroupLootForeverDB.needOnly, heldCard(1) ~= nil }''',
-        setup=PARTY + "GroupLootForeverDB_seed = { showResults = false }"))
-    assert out == [True, True, True, True, False, True], out
+      openFrame(3); click("PassButton")
+      return { greed, need, result, heldCard(3) == nil }""",
+        setup=PARTY + "GroupLootForeverDB_seed = { resultsNeed = true, resultsGreed = false }"))
+    assert out == [True, True, "Winner: |cff0070ddThrall|r (34)", True], out
 
 
-@case("the Need-only checkbox is off by default and writes the saved setting")
+@case("your chat line wins over the click: a Need cancelled and repicked as Greed drops the card")
 def _():
-    out = table(run(r'''
-      local setting = settings.GroupLootForeverNeedOnly
-      local before = setting.get()
-      setting.set(true)
-      return { setting.default, before, GroupLootForeverDB.needOnly }''',
-        setup=r'''
-          settings = {}
-          Settings = {
-            RegisterVerticalLayoutCategory = function(name) return name end,
-            RegisterProxySetting = function(_, variable, _, _, default, get, set)
-              settings[variable] = { default = default, get = get, set = set }
-              return settings[variable]
-            end,
-            CreateCheckbox = function() end,
-            RegisterAddOnCategory = function() end,
-          }
-        '''))
-    assert out == [False, False, True], out
+    out = table(run(r"""
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
+      openFrame(1); click("NeedButton")
+      local held = heldCard(1) ~= nil
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
+      return { held, heldCard(1) == nil }""",
+        setup=PARTY + "GroupLootForeverDB_seed = { resultsNeed = true, resultsGreed = false }"))
+    assert out == [True, True], out
+
+
+@case("the AddOns panel: Need and Greed checkboxes, on by default, write the saved settings")
+def _():
+    out = table(run(r"""
+      local need, greed = settings.GroupLootForeverResultsNeed, settings.GroupLootForeverResultsGreed
+      local before = { need.default, greed.default, need.get(), greed.get() }
+      greed.set(false)
+      return { before, GroupLootForeverDB.resultsNeed, GroupLootForeverDB.resultsGreed, registered }""",
+        setup=SETTINGS_STUB))
+    assert out == [[True, True, True, True], True, False, "Group Loot Forever"], out
+
+
+@case("/glf opens and closes the options window; its checkboxes and - + change the settings")
+def _():
+    out = table(run(r"""
+      SlashCmdList.GROUPLOOTFOREVER("")
+      local w = GroupLootForeverOptions
+      local opened = { visible(w), w.checks.resultsNeed.checked, w.checks.resultsGreed.checked,
+        w.checks.minimap.checked, w.duration.text, UISpecialFrames[1] }
+      local c = w.checks.resultsGreed
+      c:SetChecked(false); c.scripts.OnClick(c)
+      w.plus.scripts.OnClick(w.plus); w.plus.scripts.OnClick(w.plus); w.minus.scripts.OnClick(w.minus)
+      SlashCmdList.GROUPLOOTFOREVER("results off")
+      local synced = w.checks.resultsNeed.checked
+      SlashCmdList.GROUPLOOTFOREVER("")
+      return { opened, GroupLootForeverDB.resultsGreed, GroupLootForeverDB.resultDuration, w.duration.text,
+        synced, visible(w) }""", setup=PARTY))
+    assert out == [[True, True, True, True, "4 s", "GroupLootForeverOptions"], False, 5, "5 s", False,
+                   False], out
+
+
+@case("the minimap button: made at load on the minimap's edge, a click opens the window, a drag "
+      "moves it, unticking hides it and it stays hidden after a reload")
+def _():
+    out = table(run(r"""
+      local b = GroupLootForeverMinimapButton
+      local at = { b.point[2] == Minimap, math.floor(b.point[4] + 0.5), math.floor(b.point[5] + 0.5) }
+      b.scripts.OnClick(b)
+      local opened = visible(GroupLootForeverOptions)
+      cursor = { 1200, 900 } -- straight above the minimap's centre
+      b.scripts.OnDragStart(b); b.scripts.OnUpdate(b); b.scripts.OnDragStop(b)
+      local dragged = { GroupLootForeverDB.minimapAngle, math.floor(b.point[4] + 0.5), b.point[5] }
+      local c = GroupLootForeverOptions.checks.minimap
+      c:SetChecked(false); c.scripts.OnClick(c)
+      return { at, opened, dragged, visible(b), GroupLootForeverDB.minimapHide }""", setup=PARTY))
+    # 225 degrees at radius 70 + 5: 53 left and 53 down.
+    assert out == [[True, -53, -53], True, [90, 0, 75], False, True], out
+    hidden = run('return GroupLootForeverMinimapButton == nil',
+                 setup=PARTY + "GroupLootForeverDB_seed = { minimapHide = true }")
+    assert hidden is True, hidden
 
 
 @case("the duration slider restores the saved value and controls when the next result fades")

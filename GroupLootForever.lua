@@ -44,9 +44,9 @@ local LOG_MAX = 1000
 local TIMEOUT_EXTRA = 5 -- seconds past the roll time before a row is dropped anyway
 local TEST_TIME = 30
 local RESULT_TIME, RESULT_MIN, RESULT_MAX, FADE_TIME = 4, 3, 30, 0.4
-local RESULT_SETTING = "GroupLootForeverShowResults"
 local DURATION_SETTING = "GroupLootForeverResultDuration"
-local NEED_SETTING = "GroupLootForeverNeedOnly"
+local MINIMAP_ICON = "Interface\\AddOns\\GroupLootForever\\Media\\icon"
+local MINIMAP_ANGLE = 225 -- degrees, counter-clockwise from the right: bottom left
 
 local CATS = {
   { key = "pending", label = "Pending", color = "ffd100" },
@@ -393,11 +393,22 @@ local function myName()
   return name and not secret(name) and name or "You"
 end
 
--- Whether a roll keeps its card after your pick: results on, and with "Only my Need rolls",
--- once your Need is known (your own chat line comes after the game closes its frame).
+-- Which option keeps the card after each pick of yours: Disenchant and Transmog go with
+-- Greed; a Pass keeps none. Each option has its Settings panel twin.
+local KEEP = { need = "resultsNeed", greed = "resultsGreed", de = "resultsGreed", transmog = "resultsGreed" }
+local SETTING = { resultsNeed = "GroupLootForeverResultsNeed", resultsGreed = "GroupLootForeverResultsGreed" }
+
+local function anyResults()
+  return GroupLootForeverDB.resultsNeed or GroupLootForeverDB.resultsGreed
+end
+
+-- Whether a roll keeps its card after your pick. Your pick is your chat line, else the
+-- button you clicked on the game's frame (a Need on a bind-on-pickup item can still be
+-- cancelled), else unknown: kept while either option is on.
 local function keeps(r)
-  local db = GroupLootForeverDB
-  return db.showResults and (not db.needOnly or r.choice[myName()] == "need")
+  local pick = r.choice[myName()] or r.myPick
+  if pick == nil then return anyResults() and true or false end
+  return KEEP[pick] ~= nil and GroupLootForeverDB[KEEP[pick]] == true
 end
 
 -- The buttons a roll frame shows, in CATS order: copies are reused only for the same set.
@@ -692,6 +703,15 @@ local function decorate(frame)
         local r = frameRoll(frame)
         nameLines(self, r, key, not GameTooltip:IsOwned(self) and LABEL[key].label or nil)
       end)
+      -- Your pick before its chat line, so a Pass keeps no card even for a moment. Runs
+      -- after the game's own click, which may already have hidden the frame.
+      b:HookScript("OnClick", function()
+        local id = frame.rollID
+        if id == nil or secret(id) then return end
+        for _, r in ipairs(rolls) do
+          if r.id == id then r.myPick = key; refresh(); return end
+        end
+      end)
     end
   end
   -- The pending count, left of the Need button's bottom corner: between Need and Greed.
@@ -714,7 +734,7 @@ local function decorate(frame)
     if r then r.dismissed = true end
     refresh()
     -- The native container can move the remaining frames after OnHide returns.
-    if GroupLootForeverDB.showResults then C_Timer.After(0, refresh) end
+    if anyResults() then C_Timer.After(0, refresh) end
   end)
   decorated[frame] = d
   return d
@@ -999,7 +1019,7 @@ local function testRoll()
           r.who[me], r.choice[me] = true, key
           r.class[me], r.level[me] = select(2, UnitClass("player")), UnitLevel("player")
           f:Hide()
-          if GroupLootForeverDB.showResults then
+          if keeps(r) then
             C_Timer.After(2, function() finish(r, "test", addon.winner(r, "Thrall")) end)
           end
         end)
@@ -1011,31 +1031,188 @@ local function testRoll()
 end
 addon.testRoll = testRoll
 
-local function setShowResults(value)
-  GroupLootForeverDB.showResults = value
-  refresh()
+-- Options window and minimap button ------------------------------------------------------
+-- The window uses the templates of WeaponSwap's window, which work on Forever:
+-- BasicFrameTemplateWithInset, UICheckButtonTemplate and UIPanelButtonTemplate. /glf or a
+-- click on the minimap button opens and closes it; Esc closes it. The minimap button is
+-- the classic round one (tracking border), placed on the minimap's edge at a saved angle.
+local window, minimapButton
+local OPTIONS = {
+  { key = "resultsNeed", label = "Show the roll after Need",
+    tip = "After you pick Need, keep the roll on screen with the picks and show who won." },
+  { key = "resultsGreed", label = "Show the roll after Greed",
+    tip = "The same after Greed, Disenchant or Transmog." },
+  { key = "minimap", label = "Minimap button", tip = "Click it to open this window. Drag it around the minimap." },
+}
+
+local function syncWindow()
+  if not window then return end
+  local db = GroupLootForeverDB
+  window.checks.resultsNeed:SetChecked(db.resultsNeed)
+  window.checks.resultsGreed:SetChecked(db.resultsGreed)
+  window.checks.minimap:SetChecked(not db.minimapHide)
+  window.duration:SetText(format("%d s", db.resultDuration))
 end
 
-local function setNeedOnly(value)
-  GroupLootForeverDB.needOnly = value
+local function notifySettings(variable)
+  if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(variable) end
+end
+
+local function setResults(key, value)
+  GroupLootForeverDB[key] = value == true
   refresh()
+  syncWindow()
 end
 
 local function setResultDuration(value)
   if type(value) ~= "number" or value ~= value then value = RESULT_TIME end
   GroupLootForeverDB.resultDuration = math.max(RESULT_MIN, math.min(RESULT_MAX, math.floor(value + 0.5)))
+  syncWindow()
 end
+
+local function placeMinimapButton()
+  local a = math.rad(GroupLootForeverDB.minimapAngle or MINIMAP_ANGLE)
+  local radius = Minimap:GetWidth() / 2 + 5
+  minimapButton:ClearAllPoints()
+  minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * radius, math.sin(a) * radius)
+end
+
+local toggleWindow
+local function makeMinimapButton()
+  if minimapButton or type(Minimap) ~= "table" then return minimapButton end
+  local b = CreateFrame("Button", "GroupLootForeverMinimapButton", Minimap)
+  b:SetSize(31, 31)
+  b:SetFrameStrata("MEDIUM")
+  b:SetFrameLevel(8)
+  b:RegisterForDrag("LeftButton")
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  local bg = b:CreateTexture(nil, "BACKGROUND")
+  bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+  bg:SetSize(20, 20)
+  bg:SetPoint("TOPLEFT", 7, -5)
+  local icon = b:CreateTexture(nil, "ARTWORK")
+  icon:SetTexture(MINIMAP_ICON)
+  icon:SetSize(17, 17)
+  icon:SetPoint("TOPLEFT", 7, -6)
+  local border = b:CreateTexture(nil, "OVERLAY")
+  border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  border:SetSize(53, 53)
+  border:SetPoint("TOPLEFT")
+  b:SetScript("OnClick", function() toggleWindow() end)
+  b:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+      local mx, my = Minimap:GetCenter()
+      local px, py = GetCursorPosition()
+      local scale = Minimap:GetEffectiveScale()
+      GroupLootForeverDB.minimapAngle = math.deg(math.atan2(py / scale - my, px / scale - mx)) % 360
+      placeMinimapButton()
+    end)
+  end)
+  b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Group Loot Forever")
+    GameTooltip:AddLine("Click: options. Drag: move.", 0.8, 0.8, 0.8)
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", hideTooltip)
+  minimapButton = b
+  placeMinimapButton()
+  return b
+end
+
+local function setMinimap(shown)
+  GroupLootForeverDB.minimapHide = not shown or nil
+  if shown and makeMinimapButton() then minimapButton:Show() end
+  if not shown and minimapButton then minimapButton:Hide() end
+  syncWindow()
+end
+
+local function buildWindow()
+  window = CreateFrame("Frame", "GroupLootForeverOptions", UIParent, "BasicFrameTemplateWithInset")
+  window:SetSize(280, 160)
+  window:SetPoint("CENTER")
+  window:Hide()
+  window:SetFrameStrata("DIALOG")
+  window:SetMovable(true)
+  window:EnableMouse(true)
+  window:RegisterForDrag("LeftButton")
+  window:SetScript("OnDragStart", window.StartMoving)
+  window:SetScript("OnDragStop", window.StopMovingOrSizing)
+  window:SetScript("OnShow", syncWindow)
+  tinsert(UISpecialFrames, "GroupLootForeverOptions")
+
+  local title = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  title:SetPoint("TOP", 0, -5)
+  title:SetText("Group Loot Forever")
+
+  window.checks = {}
+  for i, opt in ipairs(OPTIONS) do
+    local c = CreateFrame("CheckButton", nil, window, "UICheckButtonTemplate")
+    c:SetSize(24, 24)
+    -- The duration row sits between the result options and the minimap button.
+    c:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 26 - (opt.key == "minimap" and 34 or 0))
+    c:SetScript("OnClick", function(self)
+      local on = self:GetChecked() and true or false
+      if opt.key == "minimap" then
+        setMinimap(on)
+      else
+        setResults(opt.key, on)
+        notifySettings(SETTING[opt.key])
+      end
+    end)
+    c:SetScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine(opt.label)
+      GameTooltip:AddLine(opt.tip, 1, 1, 1, true)
+      GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", hideTooltip)
+    local label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", c, "RIGHT", 2, 0)
+    label:SetText(opt.label)
+    window.checks[opt.key] = c
+  end
+
+  local label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  label:SetPoint("TOPLEFT", 18, -91)
+  label:SetText("Result stays for")
+  local function step(text, by, x)
+    local b = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    b:SetSize(24, 22)
+    b:SetPoint("TOPLEFT", x, -86)
+    b:SetText(text)
+    b:SetScript("OnClick", function()
+      setResultDuration(GroupLootForeverDB.resultDuration + by)
+      notifySettings(DURATION_SETTING)
+    end)
+    return b
+  end
+  window.minus = step("-", -1, 130)
+  window.plus = step("+", 1, 210)
+  window.duration = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  window.duration:SetPoint("TOPLEFT", 154, -91)
+  window.duration:SetWidth(56)
+  window.duration:SetJustifyH("CENTER")
+end
+
+function toggleWindow()
+  if not window then buildWindow() end
+  if window:IsShown() then window:Hide() else window:Show() end
+end
+addon.toggleWindow = toggleWindow
 
 local function registerSettings()
   if not (Settings and Settings.RegisterVerticalLayoutCategory and Settings.RegisterProxySetting
     and Settings.CreateCheckbox and Settings.RegisterAddOnCategory) then return end
   local category = Settings.RegisterVerticalLayoutCategory("Group Loot Forever")
-  local setting = Settings.RegisterProxySetting(category, RESULT_SETTING, "boolean",
-    "Show roll results", true, function() return GroupLootForeverDB.showResults end, setShowResults)
-  Settings.CreateCheckbox(category, setting, "Keep the loot roll visible after your pick and show who won.")
-  local needOnly = Settings.RegisterProxySetting(category, NEED_SETTING, "boolean",
-    "Only my Need rolls", false, function() return GroupLootForeverDB.needOnly end, setNeedOnly)
-  Settings.CreateCheckbox(category, needOnly, "Keep the roll and show who won only for items you picked Need on.")
+  for _, opt in ipairs(OPTIONS) do
+    if SETTING[opt.key] then
+      local setting = Settings.RegisterProxySetting(category, SETTING[opt.key], "boolean", opt.label, true,
+        function() return GroupLootForeverDB[opt.key] end, function(value) setResults(opt.key, value) end)
+      Settings.CreateCheckbox(category, setting, opt.tip)
+    end
+  end
   if Settings.CreateSliderOptions and Settings.CreateSlider then
     local duration = Settings.RegisterProxySetting(category, DURATION_SETTING, "number",
       "Result duration (seconds)", RESULT_TIME, function() return GroupLootForeverDB.resultDuration end, setResultDuration)
@@ -1055,8 +1232,11 @@ events:SetScript("OnEvent", function(_, event, ...)
     if ... ~= "GroupLootForever" then return end
     GroupLootForeverDB = GroupLootForeverDB or {}
     if type(GroupLootForeverDB.log) ~= "table" then GroupLootForeverDB.log = {} end
-    if GroupLootForeverDB.showResults == nil then GroupLootForeverDB.showResults = true end
-    GroupLootForeverDB.needOnly = GroupLootForeverDB.needOnly == true
+    -- 0.4.0 had one option for every pick, showResults.
+    local db = GroupLootForeverDB
+    if db.resultsNeed == nil then db.resultsNeed = db.showResults ~= false end
+    if db.resultsGreed == nil then db.resultsGreed = db.showResults ~= false end
+    db.showResults, db.needOnly = nil, nil
     setResultDuration(GroupLootForeverDB.resultDuration)
     local version = C_AddOns.GetAddOnMetadata("GroupLootForever", "Version")
     local _, build = GetBuildInfo()
@@ -1073,6 +1253,10 @@ events:SetScript("OnEvent", function(_, event, ...)
     end
     local ok, err = pcall(registerSettings)
     if not ok then log("settings error %s", err) end
+    if not GroupLootForeverDB.minimapHide then
+      ok, err = pcall(makeMinimapButton)
+      if not ok then log("minimap button error %s", err) end
+    end
   elseif event == "START_LOOT_ROLL" then
     startRoll(...)
     -- The game may open its frame for this roll after this handler: look again.
@@ -1109,7 +1293,9 @@ SLASH_GROUPLOOTFOREVER1 = "/glf"
 SlashCmdList.GROUPLOOTFOREVER = function(msg)
   msg = strtrim(strlower(msg or ""))
   local say = function(t) DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffGroup Loot Forever:|r " .. t) end
-  if msg == "test" then
+  if msg == "" then
+    toggleWindow()
+  elseif msg == "test" then
     testRoll()
     say(testFrame and format("a test roll for %d seconds.", TEST_TIME)
       or "no roll frame of the game's to copy: roll for something once, then try again.")
@@ -1128,24 +1314,24 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     GroupLootForeverDB.debug = not GroupLootForeverDB.debug
     say("detailed logging " .. (GroupLootForeverDB.debug and "on." or "off.")
       .. " /reload saves the roll log.")
-  elseif msg == "results on" or msg == "results need" or msg == "results off" then
-    if msg ~= "results off" then setNeedOnly(msg == "results need") end
-    setShowResults(msg ~= "results off")
-    if Settings and Settings.NotifyUpdate then
-      Settings.NotifyUpdate(RESULT_SETTING)
-      Settings.NotifyUpdate(NEED_SETTING)
-    end
-    say("roll results " .. (not GroupLootForeverDB.showResults and "off."
-      or GroupLootForeverDB.needOnly and "on, only for your Need rolls." or "on."))
+  elseif msg == "results on" or msg == "results need" or msg == "results greed" or msg == "results off" then
+    local which = msg:match("%S+$")
+    setResults("resultsNeed", which == "on" or which == "need")
+    setResults("resultsGreed", which == "on" or which == "greed")
+    notifySettings(SETTING.resultsNeed)
+    notifySettings(SETTING.resultsGreed)
+    local db = GroupLootForeverDB
+    say("the roll stays after " .. (db.resultsNeed and db.resultsGreed and "Need and Greed."
+      or db.resultsNeed and "Need only." or db.resultsGreed and "Greed only." or "no pick: results off."))
   elseif msg == "duration" or msg:match("^duration%s") then
     local n = tonumber(msg:match("^duration%s+(%S+)$"))
     if n then
       setResultDuration(n)
-      if Settings and Settings.NotifyUpdate then Settings.NotifyUpdate(DURATION_SETTING) end
+      notifySettings(DURATION_SETTING)
     end
     say(format("results stay %d seconds; /glf duration <%d-%d> changes it.",
       GroupLootForeverDB.resultDuration, RESULT_MIN, RESULT_MAX))
   else
-    say("/glf test (show a test roll), /glf results on|need|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf (options window), /glf test (show a test roll), /glf results on|need|greed|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

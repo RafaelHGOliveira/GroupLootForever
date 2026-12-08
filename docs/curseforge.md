@@ -6,14 +6,16 @@ When an item drops in your group, the roll window only shows your own choice. Gr
 
 - **On the game's own roll window:** a number in the corner of the Need, Greed and Pass buttons, and the **pending** count in gold, left of Need and Greed.
 - **Names on hover:** hover a button and its tooltip lists who picked it (the pending count lists who has not), each name in its class colour with the level in brackets, e.g. *Thrall (34)*.
-- **After your pick**, the roll stays in its spot with the counts, your pick lit and how many are still deciding. Then it shows the winner, in their class colour with their level (or *Everyone passed*), for 4 seconds by default, and fades out. With several rolls at once, the held ones stack out of the way of the game's roll windows.
+- **After your Need or Greed**, the roll stays in its spot with the counts, your pick lit and how many are still deciding. Then it shows the winner, in their class colour with their level (or *Everyone passed*), for 4 seconds by default, and fades out. With several rolls at once, the held ones stack out of the way of the game's roll windows. Turn it off for Need, for Greed, or both.
+- **Options window** from `/glf` or the minimap button.
 - **Disenchant and Transmog** get a count too, once someone picks them.
 - **Works in combat**, and in any language: it reads the game's own loot messages.
 
 ## Commands
 
+- `/glf`: open the options window (keep the roll after Need, after Greed, result duration, minimap button)
 - `/glf test`: a made-up roll for 30 seconds on a copy of the game's roll window, to see it all without a group; click a button to preview the held roll and the result
-- `/glf results on`, `/glf results need` or `/glf results off`: keep the roll after your pick and show the result for every roll, only for the items you picked Need on, or never (also under **Options → AddOns → Group Loot Forever**)
+- `/glf results on`, `need`, `greed` or `off`: keep the roll and show who won after Need and Greed, Need only, Greed only, or never
 - `/glf duration 6`: how many seconds the result stays, 3 to 30 (4 by default)
 - `/glf debug`: turn the debug log on or off
 

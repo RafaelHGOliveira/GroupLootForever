@@ -20,9 +20,13 @@ gets the names. The pending count, in gold, sits left of the Need and Greed butt
 
 After you pick, the addon keeps the item, pending count, and picks visible in the roll's
 spot. Hover a count to see who made that pick. The winner, in their class colour with
-their level, or the all-pass result stays for 4 seconds by default, then fades out. Change **Result duration (seconds)**, toggle
-**Show roll results**, or tick **Only my Need rolls** to keep only the items you picked Need on, under
-**Options → AddOns → Group Loot Forever**, or use the commands below.
+their level, or the all-pass result stays for 4 seconds by default, then fades out. A Pass keeps
+nothing on screen.
+
+Type `/glf` or click the minimap button to open the options: keep the roll after **Need**, after
+**Greed** (Disenchant and Transmog included), how long the result stays, and the minimap button
+itself (drag it around the minimap). Need, Greed and the duration are also under
+**Options → AddOns → Group Loot Forever**.
 
 Disenchant and Transmog get a count too, once someone picks them. It all works in combat.
 
@@ -35,8 +39,9 @@ Get it from [CurseForge](https://www.curseforge.com/wow/addons/grouplootforever)
 
 | Command | |
 |---|---|
+| `/glf` | open or close the options window |
 | `/glf test` | a made-up roll on a copy of the game's roll frame; click a button to preview the waiting card and result |
-| `/glf results on`, `/glf results need` or `/glf results off` | the waiting card and result for every roll, only for the items you picked Need on, or never |
+| `/glf results on`, `need`, `greed` or `off` | keep the roll and its result after Need and Greed, Need only, Greed only, or never |
 | `/glf duration 6` | how many seconds the result stays, 3 to 30 (4 by default); without a number, shows it |
 | `/glf debug` | turn the debug log on or off |
 

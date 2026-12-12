@@ -25,10 +25,15 @@ nothing on screen.
 
 Type `/glf` or click the minimap button to open the options: keep the roll after **Need**, after
 **Greed** (Disenchant and Transmog included), how long the result stays, and the minimap button
-itself (drag it around the minimap). Need, Greed and the duration are also under
+itself (drag it around the minimap), and the new version notice. All but the minimap button are also under
 **Options → AddOns → Group Loot Forever**.
 
 Disenchant and Transmog get a count too, once someone picks them. It all works in combat.
+
+When someone in your group or guild has a newer version of the addon, one line in the chat
+tells you, at most once a week. The addon cannot reach the internet: players with it trade
+their version in a hidden addon message. Untick it in the options window, or `/glf updates off`,
+and it sends and hears nothing.
 
 ## Install
 
@@ -43,6 +48,7 @@ Get it from [CurseForge](https://www.curseforge.com/wow/addons/grouplootforever)
 | `/glf test` | a made-up roll on a copy of the game's roll frame; click a button to preview the waiting card and result |
 | `/glf results on`, `need`, `greed` or `off` | keep the roll and its result after Need and Greed, Need only, Greed only, or never |
 | `/glf duration 6` | how many seconds the result stays, 3 to 30 (4 by default); without a number, shows it |
+| `/glf updates on` or `off` | the chat line when someone in your group or guild has a newer version |
 | `/glf debug` | turn the debug log on or off |
 
 ## How it knows

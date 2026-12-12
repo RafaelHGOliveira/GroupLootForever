@@ -396,7 +396,8 @@ end
 -- Which option keeps the card after each pick of yours: Disenchant and Transmog go with
 -- Greed; a Pass keeps none. Each option has its Settings panel twin.
 local KEEP = { need = "resultsNeed", greed = "resultsGreed", de = "resultsGreed", transmog = "resultsGreed" }
-local SETTING = { resultsNeed = "GroupLootForeverResultsNeed", resultsGreed = "GroupLootForeverResultsGreed" }
+local SETTING = { resultsNeed = "GroupLootForeverResultsNeed", resultsGreed = "GroupLootForeverResultsGreed",
+  updates = "GroupLootForeverUpdates" }
 
 local function anyResults()
   return GroupLootForeverDB.resultsNeed or GroupLootForeverDB.resultsGreed
@@ -1066,6 +1067,8 @@ local OPTIONS = {
   { key = "resultsGreed", label = "Show the roll after Greed",
     tip = "The same after Greed, Disenchant or Transmog." },
   { key = "minimap", label = "Minimap button", tip = "Click it to open this window. Drag it around the minimap." },
+  { key = "updates", label = "Tell me when a newer version is out",
+    tip = "Players with this addon in your group or guild tell each other their version. Off: nothing is sent or heard." },
 }
 
 local function syncWindow()
@@ -1074,6 +1077,7 @@ local function syncWindow()
   window.checks.resultsNeed:SetChecked(db.resultsNeed)
   window.checks.resultsGreed:SetChecked(db.resultsGreed)
   window.checks.minimap:SetChecked(not db.minimapHide)
+  window.checks.updates:SetChecked(db.updates)
   window.duration:SetText(format("%d s", db.resultDuration))
 end
 
@@ -1153,7 +1157,7 @@ end
 
 local function buildWindow()
   window = CreateFrame("Frame", "GroupLootForeverOptions", UIParent, "BasicFrameTemplateWithInset")
-  window:SetSize(280, 160)
+  window:SetSize(280, 186)
   window:SetPoint("CENTER")
   window:Hide()
   window:SetFrameStrata("DIALOG")
@@ -1173,8 +1177,8 @@ local function buildWindow()
   for i, opt in ipairs(OPTIONS) do
     local c = CreateFrame("CheckButton", nil, window, "UICheckButtonTemplate")
     c:SetSize(24, 24)
-    -- The duration row sits between the result options and the minimap button.
-    c:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 26 - (opt.key == "minimap" and 34 or 0))
+    -- The duration row sits between the result options and the rest.
+    c:SetPoint("TOPLEFT", 12, -30 - (i - 1) * 26 - (i > 2 and 34 or 0))
     c:SetScript("OnClick", function(self)
       local on = self:GetChecked() and true or false
       if opt.key == "minimap" then
@@ -1246,6 +1250,96 @@ local function registerSettings()
   Settings.RegisterAddOnCategory(category)
 end
 
+-- Update notice ---------------------------------------------------------------------
+-- An addon cannot reach the internet, so players with this addon tell each other their
+-- version in a hidden addon message, in the group and the guild: on joining, and in reply
+-- to an older version. A newer version heard is saved and printed in the chat once, then
+-- forgotten, and no notice comes again for a week; at login it prints one heard in an
+-- earlier session. The same idea as StaleCheck-1.0, the library in Bagnon's BagBrother,
+-- written here without it. Off (the "updates" option) sends and hears nothing.
+local PREFIX = "GroupLootFvr" -- at most 16 characters
+local NOTICE_EVERY = 7 * 24 * 3600
+local SEND_EVERY = 60 -- seconds between two messages on one channel
+local LOGIN_DELAY = 10 -- IsInGuild is false for a moment after login
+local ANNOUNCE_DELAY = 5
+local installed -- this copy's version, nil unless the .toc has one in x.y.z
+
+local function say(t) DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffGroup Loot Forever:|r " .. t) end
+
+-- "1.2.3" -> 10203; nil for anything else.
+local function versionNumber(v)
+  if type(v) ~= "string" or secret(v) then return nil end
+  local a, b, c = v:match("^(%d%d?)%.(%d%d?)%.(%d%d?)$")
+  return a and tonumber(a) * 10000 + tonumber(b) * 100 + tonumber(c)
+end
+
+local function updatesOn()
+  return installed and GroupLootForeverDB.updates and C_ChatInfo and C_ChatInfo.SendAddonMessage
+end
+
+local function groupChannel()
+  if LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+  if IsInRaid() then return "RAID" end
+  if IsInGroup() then return "PARTY" end
+end
+
+local queue, lastSent, flushing = {}, {}, false
+local function flush()
+  flushing = false
+  if not updatesOn() then queue = {} return end
+  local now = GetTime()
+  for channel in pairs(queue) do
+    local wait = (lastSent[channel] or -SEND_EVERY) + SEND_EVERY - now
+    if wait <= 0 then
+      queue[channel], lastSent[channel] = nil, now
+      local ok, err = pcall(C_ChatInfo.SendAddonMessage, PREFIX, installed, channel)
+      log("version sent on %s %s", channel, ok and "" or err)
+    elseif not flushing then
+      flushing = true
+      C_Timer.After(wait, flush)
+    end
+  end
+end
+
+local function announce(channel)
+  if not (channel and updatesOn()) then return end
+  queue[channel] = true
+  if not flushing then
+    flushing = true
+    C_Timer.After(ANNOUNCE_DELAY, flush)
+  end
+end
+
+local function notice()
+  local db = GroupLootForeverDB
+  local newer = versionNumber(db.newerVersion)
+  if not (newer and installed and newer > versionNumber(installed)) then
+    db.newerVersion, db.newerFrom = nil, nil
+    return
+  end
+  if not db.updates or time() < (db.noticeAt or 0) then return end
+  say(format("version %s is out (%s has it); you have %s. Update it on CurseForge, Wago or WowUp.",
+    db.newerVersion, db.newerFrom or "someone", installed))
+  db.newerVersion, db.newerFrom, db.noticeAt = nil, nil, time() + NOTICE_EVERY
+end
+
+-- Your own message comes back to you too: the same version, so nothing happens.
+local function onAddonMessage(prefix, text, channel, sender)
+  if prefix ~= PREFIX or not updatesOn() then return end
+  local ours, theirs = versionNumber(installed), versionNumber(text)
+  if not theirs then return end
+  log("version %s from %s on %s", text, sender, channel)
+  local db = GroupLootForeverDB
+  if theirs > ours then
+    if theirs > (versionNumber(db.newerVersion) or ours) then
+      db.newerVersion, db.newerFrom = text, short(sender)
+    end
+    notice()
+  elseif theirs < ours and (channel == "GUILD" or channel == groupChannel()) then
+    announce(channel)
+  end
+end
+
 -- Events ----------------------------------------------------------------------------
 
 local events = CreateFrame("Frame")
@@ -1265,8 +1359,18 @@ events:SetScript("OnEvent", function(_, event, ...)
     local _, build = GetBuildInfo()
     log("loaded addon %s client build %s", version, build)
     GroupLootForeverDB.point = nil -- the removed panel's position
+    if db.updates == nil then db.updates = true end
+    installed = versionNumber(version) and version
+    if installed and C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+      pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
+      C_Timer.After(LOGIN_DELAY, function()
+        notice()
+        if IsInGuild and IsInGuild() then announce("GUILD") end
+        announce(groupChannel())
+      end)
+    end
     for _, e in ipairs({ "START_LOOT_ROLL", "CANCEL_LOOT_ROLL", "CANCEL_ALL_LOOT_ROLLS",
-      "CHAT_MSG_LOOT", "LOOT_HISTORY_UPDATE_DROP", "GROUP_ROSTER_UPDATE" }) do
+      "CHAT_MSG_LOOT", "LOOT_HISTORY_UPDATE_DROP", "GROUP_ROSTER_UPDATE", "CHAT_MSG_ADDON" }) do
       -- An event the client lacks would raise an error when registered.
       if not pcall(events.RegisterEvent, events, e) then log("no event %s", e) end
     end
@@ -1309,13 +1413,15 @@ events:SetScript("OnEvent", function(_, event, ...)
       end
     end
     refresh()
+    announce(groupChannel())
+  elseif event == "CHAT_MSG_ADDON" then
+    onAddonMessage(...)
   end
 end)
 
 SLASH_GROUPLOOTFOREVER1 = "/glf"
 SlashCmdList.GROUPLOOTFOREVER = function(msg)
   msg = strtrim(strlower(msg or ""))
-  local say = function(t) DEFAULT_CHAT_FRAME:AddMessage("|cff40c0ffGroup Loot Forever:|r " .. t) end
   if msg == "" then
     toggleWindow()
   elseif msg == "test" then
@@ -1354,7 +1460,11 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     end
     say(format("results stay %d seconds; /glf duration <%d-%d> changes it.",
       GroupLootForeverDB.resultDuration, RESULT_MIN, RESULT_MAX))
+  elseif msg == "updates on" or msg == "updates off" then
+    setResults("updates", msg == "updates on")
+    notifySettings(SETTING.updates)
+    say("new version notice " .. (GroupLootForeverDB.updates and "on." or "off: nothing is sent or heard."))
   else
-    say("/glf (options window), /glf test (show a test roll), /glf results on|need|greed|off, /glf duration <seconds>, /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf (options window), /glf test (show a test roll), /glf results on|need|greed|off, /glf duration <seconds>, /glf updates on|off (new version notice), /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

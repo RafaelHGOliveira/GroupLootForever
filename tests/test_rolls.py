@@ -1031,6 +1031,97 @@ def _():
     assert out is True, out
 
 
+VERSIONED = PARTY + r"""
+C_AddOns = { GetAddOnMetadata = function() return "0.5.0" end }
+sent, prefixes, guild, now = {}, {}, false, 1000000
+C_ChatInfo = {
+  RegisterAddonMessagePrefix = function(p) tinsert(prefixes, p) end,
+  SendAddonMessage = function(p, text, channel) tinsert(sent, p .. " " .. text .. " " .. channel) end,
+}
+function IsInGuild() return guild end
+function time() return now end
+clock = 0
+function GetTime() return clock end
+function hear(version, channel, who) fire("CHAT_MSG_ADDON", "GroupLootFvr", version, channel, who) end
+"""
+
+
+@case("update notice: the version goes to the party and the guild after login, at most once a "
+      "minute per channel")
+def _():
+    out = table(run(r"""
+      guild = true
+      runTimer(10); runTimer(5)
+      local first = { unpack(sent) }
+      fire("GROUP_ROSTER_UPDATE"); runTimer(5)
+      local again = #sent
+      clock = 60; runTimer(60)
+      return { prefixes[1], first, again, sent[3] }""", setup=VERSIONED))
+    first = sorted(out[1])
+    assert out[0] == "GroupLootFvr" and first == ["GroupLootFvr 0.5.0 GUILD", "GroupLootFvr 0.5.0 PARTY"] \
+        and out[2] == 2 and out[3] == "GroupLootFvr 0.5.0 PARTY", out
+
+
+@case("update notice: a newer version heard prints once, then nothing for a week")
+def _():
+    out = table(run(r"""
+      hear("0.6.0", "PARTY", "Thrall-Stormrage")
+      local first = { unpack(chat) }
+      hear("0.7.0", "PARTY", "Jaina")
+      local saved, count = GroupLootForeverDB.newerVersion, #chat
+      now = now + 7 * 24 * 3600
+      runTimer(10)
+      return { first, count, saved, chat[2] }""", setup=VERSIONED))
+    assert out[0] == ["|cff40c0ffGroup Loot Forever:|r version 0.6.0 is out (Thrall has it); you have 0.5.0. "
+                      "Update it on CurseForge, Wago or WowUp."], out
+    assert out[1] == 1 and out[2] == "0.7.0", out
+    # A week later, at login: the one heard in between.
+    assert "version 0.7.0 is out (Jaina has it)" in out[3], out
+
+
+@case("update notice: an older version heard gets ours in reply; the same version, a malformed one "
+      "or another prefix gets nothing")
+def _():
+    out = table(run(r"""
+      hear("0.5.0", "PARTY", "Eraluna"); hear("1.0", "PARTY", "Thrall"); hear("9.9.9-x", "PARTY", "Thrall")
+      fire("CHAT_MSG_ADDON", "Stale-1.0", "GroupLootForever|9.9.9", "PARTY", "Thrall")
+      local quiet = #timers
+      hear("0.4.2", "PARTY", "Jaina"); runTimer(5)
+      return { quiet, sent, #chat }""", setup=VERSIONED))
+    assert out == [1, ["GroupLootFvr 0.5.0 PARTY"], 0], out
+
+
+@case("update notice: at login, a version saved from an earlier session is told unless you "
+      "have it already")
+def _():
+    told = run("runTimer(10); return chat[1]", setup=VERSIONED
+               + "GroupLootForeverDB_seed = { newerVersion = '0.6.0', newerFrom = 'Uther' }")
+    assert "version 0.6.0 is out (Uther has it); you have 0.5.0" in told, told
+    out = table(run("runTimer(10); return { #chat, GroupLootForeverDB.newerVersion == nil }", setup=VERSIONED
+                    + "GroupLootForeverDB_seed = { newerVersion = '0.5.0', newerFrom = 'Uther' }"))
+    assert out == [0, True], out
+
+
+@case("update notice off (/glf updates off, the window's checkbox): nothing sent, nothing heard")
+def _():
+    out = table(run(r"""
+      SlashCmdList.GROUPLOOTFOREVER("updates off")
+      fire("GROUP_ROSTER_UPDATE"); runTimer(10)
+      hear("0.6.0", "PARTY", "Thrall")
+      SlashCmdList.GROUPLOOTFOREVER("")
+      return { #sent, #chat, GroupLootForeverOptions.checks.updates.checked, GroupLootForeverDB.updates }""",
+        setup=VERSIONED))
+    # The one chat line is the slash command's own answer.
+    assert out == [0, 1, False, False], out
+
+
+@case("update notice: no version in x.y.z in the .toc (a dev copy) sends nothing")
+def _():
+    out = run('fire("GROUP_ROSTER_UPDATE"); return #timers',
+              setup=VERSIONED + "C_AddOns = { GetAddOnMetadata = function() return '@project-version@' end }")
+    assert out == 0, out
+
+
 failed = 0
 for name, fn in CASES:
     try:

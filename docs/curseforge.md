@@ -10,13 +10,15 @@ When an item drops in your group, the roll window only shows your own choice. Gr
 - **Options window** from `/glf` or the minimap button.
 - **Disenchant and Transmog** get a count too, once someone picks them.
 - **Works in combat**, and in any language: it reads the game's own loot messages.
+- **New version notice:** when someone in your group or guild has a newer version, one chat line tells you, at most once a week. Turn it off in the options.
 
 ## Commands
 
-- `/glf`: open the options window (keep the roll after Need, after Greed, result duration, minimap button)
+- `/glf`: open the options window (keep the roll after Need, after Greed, result duration, minimap button, new version notice)
 - `/glf test`: a made-up roll for 30 seconds on a copy of the game's roll window, to see it all without a group; click a button to preview the held roll and the result
 - `/glf results on`, `need`, `greed` or `off`: keep the roll and show who won after Need and Greed, Need only, Greed only, or never
 - `/glf duration 6`: how many seconds the result stays, 3 to 30 (4 by default)
+- `/glf updates on` or `off`: the new version notice
 - `/glf debug`: turn the debug log on or off
 
 ## FAQ

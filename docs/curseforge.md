@@ -38,3 +38,8 @@ WoW Forever (1.60.1). This is a first version: feedback from real groups is welc
 Code and issues: [github.com/RafaelHGOliveira/GroupLootForever](https://github.com/RafaelHGOliveira/GroupLootForever). Bug reports are welcome there too.
 
 MIT license.
+
+## Support
+
+<a href="https://buymeacoffee.com/rafaelh9six"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="42"></a>
+<a href="https://ko-fi.com/rafaelh9six"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=3" alt="Support me on Ko-fi" height="42"></a>

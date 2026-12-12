@@ -60,6 +60,10 @@ pending until the roll ends.
 Tick it with `/glf debug`, roll for something and `/reload`. The log is in
 `WTF\Account\<account>\SavedVariables\GroupLootForever.lua`.
 
+## Support
+
+<a href="https://buymeacoffee.com/rafaelh9six"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" width="150"></a>
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

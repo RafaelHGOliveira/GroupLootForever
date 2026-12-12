@@ -15,6 +15,14 @@
 -- PassButton and TransmogButton (atlas lootroll-toast-icon-<need|greed|pass|transmog>-up).
 -- Older layouts (frame.NeedButton, GroupLootFrame1NeedButton) are tried too.
 -- There is no GroupLootFrameTemplate, so /glf test clones GroupLootFrame1 part by part.
+-- Other clients, from Blizzard's UI code (github.com/Gethe/wow-ui-source, 2026-12-12):
+-- Retail (live 12.1.7) has Forever's roll frame, GroupLootFrame.xml differing only in an
+-- animation anchor, and the same C_LootHistory. Classic Era 1.15.9, Anniversary 2.5.6 and
+-- Mists Classic 5.5.4 share one LootFrame.xml: GroupLootFrame1..4 from GroupLootFrameTemplate,
+-- 243x84, with .NeedButton, .GreedButton, .PassButton (the close X), .IconFrame.Icon, .Name and
+-- .Timer on the frame itself, no Disenchant or Transmog button, and a backdrop set at OnShow.
+-- Their C_LootHistory is the old one (GetItem, GetPlayerInfo), which this addon does not read:
+-- there the picks come from the chat lines only.
 -- GroupLootContainer is hidden with no anchor until a roll shows: a frame anchored to it
 -- is not drawn, so the copy uses the spot saved from a real roll frame.
 --
@@ -850,6 +858,10 @@ local testFrame -- nil: not built yet; false: nothing to copy
 local TEST_ICON = "Interface\\Icons\\INV_Sword_04"
 local TEST_ITEM = "Electrocutioner Leg"
 local FRAME_TYPES = { Button = "Button", StatusBar = "StatusBar" }
+-- GroupLootFrame_OnShow in the Classic clients' LootFrame.lua (wow-ui-source, 1.15.9, 2.5.6, 5.5.4).
+local CLASSIC_BACKDROP = { bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+  edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32, edgeSize = 32,
+  insets = { left = 11, right = 12, top = 12, bottom = 11 } }
 
 -- A hidden frame reports 0x0 for parts sized by two anchors; those keep the anchors only.
 local function copySize(c, o)
@@ -857,8 +869,15 @@ local function copySize(c, o)
   if w and h and w > 0 and h > 0 then c:SetSize(w, h) end
 end
 
-function cloneFrame(src, name)
-  local map, made = {}, {}
+-- The Classic clients' roll frame has a backdrop (BackdropTemplate): tiled textures that a
+-- texture-by-texture copy would stretch. The copy gets the same backdrop of its own, and
+-- the pieces BackdropTemplateMixin makes for it (Blizzard_SharedXML/Backdrop.lua) are skipped.
+local BACKDROP_PIECES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+  "TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center" }
+
+-- `backdrop`: for the top frame when it has none of its own yet.
+function cloneFrame(src, name, backdrop)
+  local map, made, skip = {}, {}, {}
   local function region(r, parent)
     if not r:IsShown() then return end
     local t, c = r:GetObjectType()
@@ -880,8 +899,16 @@ function cloneFrame(src, name)
     made[#made + 1] = r
   end
   local function frame(f, parent)
-    local c = CreateFrame(FRAME_TYPES[f:GetObjectType()] or "Frame", parent == UIParent and name or nil, parent)
+    local info = f.GetBackdrop and f:GetBackdrop() or (f == src and backdrop) or nil
+    local c = CreateFrame(FRAME_TYPES[f:GetObjectType()] or "Frame", parent == UIParent and name or nil, parent,
+      info and "BackdropTemplate" or nil)
     copySize(c, f)
+    if info then
+      c:SetBackdrop(info)
+      for _, k in ipairs(BACKDROP_PIECES) do
+        if type(f[k]) == "table" then skip[f[k]] = true end
+      end
+    end
     map[f] = c
     made[#made + 1] = f
     local bar = f.GetStatusBarTexture and f:GetStatusBarTexture()
@@ -892,7 +919,7 @@ function cloneFrame(src, name)
       c:SetValue(1)
     end
     for _, r in ipairs({ f:GetRegions() }) do
-      if r ~= bar then region(r, c) end
+      if r ~= bar and not skip[r] then region(r, c) end
     end
     for _, child in ipairs({ f:GetChildren() }) do
       -- Not this addon's own number and "Pending" hung on the real frame.
@@ -925,7 +952,10 @@ local function makeTestFrame()
     testFrame = false
     return false
   end
-  local ok, f = pcall(cloneFrame, GroupLootFrame1, "GroupLootForeverTestFrame")
+  -- The Classic layout gets its backdrop when a roll shows: before any roll, the copy takes
+  -- the one the game gives an item that is not bind on pickup.
+  local classic = type(GroupLootFrame1.LootButtonContainer) ~= "table" and GroupLootFrame1.SetBackdrop
+  local ok, f = pcall(cloneFrame, GroupLootFrame1, "GroupLootForeverTestFrame", classic and CLASSIC_BACKDROP or nil)
   if not ok then
     log("test frame copy failed: %s", f)
     testFrame = false

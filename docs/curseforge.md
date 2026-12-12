@@ -31,7 +31,7 @@ Type `/glf debug`, roll for some loot in a group, then `/reload`. Attach `WTF\Ac
 
 ## Supported versions
 
-WoW Forever (1.60.1). This is a first version: feedback from real groups is welcome.
+Made and played on WoW Forever (1.60.1). It also loads on Classic Era (1.15.9), Anniversary (2.5.6), Mists of Pandaria Classic (5.5.4) and Retail (12.1.7), built from Blizzard's own UI code for each, but not played there yet: a report from those clients, good or bad, is very welcome. On the Classic clients the picks come from the loot chat lines only, and only Need, Greed and Pass get a count on the roll window.
 
 ## Source
 

@@ -10,7 +10,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $ProjectId = 1824599
-$GameVersion = 17053 # WoW Forever 1.60.1 on CurseForge
+# CurseForge game version ids (api/game/versions, 2026-12-12), one per client in the .toc's
+# Interface line: Forever 1.60.1, Classic Era 1.15.9, Anniversary 2.5.6, Mists Classic 5.5.4,
+# Retail 12.1.7. A new client patch needs its id here and its interface number in the .toc.
+$GameVersions = @(17053, 16630, 16533, 16168, 17314)
 $TokenFile = "$HOME\.config\curseforge\api-token"
 $AddOns = 'C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\GroupLootForever'
 
@@ -24,7 +27,7 @@ $metadata = @{
   changelog     = $notes
   changelogType = 'markdown'
   displayName   = "Group Loot Forever $Version"
-  gameVersions  = @($GameVersion)
+  gameVersions  = $GameVersions
   releaseType   = $ReleaseType
 }
 $ghArgs = @('release', 'create', $tag, $zip, '--title', $metadata.displayName, '--notes-file', $Changelog)

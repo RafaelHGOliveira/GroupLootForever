@@ -45,6 +45,17 @@ debug log from the game shows it.
 proves nothing about what is drawn outside the frame's rect: "Pending N" beside the frame
 showed on the copy and not on a real roll (2026-11-23). Only a real roll confirms that.
 
+## Other clients
+
+The `.toc` lists Forever, Classic Era, Anniversary, Mists Classic and Retail, and `release.ps1`
+uploads to the CurseForge game version of each (`$GameVersions`). Neither is played here: only
+Forever is installed on this machine. What each client's roll frame and chat strings look like
+came from Blizzard's UI code (github.com/Gethe/wow-ui-source, one branch per client, `forever`
+included) and the GlobalStrings DB2 of each build on wago.tools; the comment at the top of
+`GroupLootForever.lua` has it, and `tests/test_rolls.py` has a Classic frame (`CLASSIC`).
+When a client patches, its interface number goes in the `.toc` and its CurseForge id
+(`https://wow.curseforge.com/api/game/versions`) in `release.ps1`.
+
 ## Debug log
 
 After a roll and `/reload`, read

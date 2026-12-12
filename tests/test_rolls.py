@@ -106,7 +106,19 @@ function M:Show() if not rawget(self, "shown") then self.shown = true; run(self,
 function M:Hide() if rawget(self, "shown") then self.shown = false; run(self, "OnHide") end end
 function M:IsShown() return self.shown end
 function M:SetScript(what, fn) self.scripts[what] = fn end
-function M:CreateTexture() return newFrame(self) end
+-- A texture is a region of its frame, as in the game: GetRegions lists it, GetChildren not.
+function M:CreateTexture() local t = newFrame(self); t.texture = true; return t end
+function M:GetRegions()
+  local out = {}
+  for _, f in ipairs(frames) do if rawget(f, "parent") == self and rawget(f, "texture") then tinsert(out, f) end end
+  return unpack(out)
+end
+-- SetBackdrop exists only on a frame made with BackdropTemplate.
+function M:SetBackdrop(b)
+  if not rawget(self, "backdropTemplate") then error("SetBackdrop on a frame without BackdropTemplate") end
+  self.backdrop = b
+end
+function M:GetBackdrop() return rawget(self, "backdrop") end
 function M:SetText(t) self.text = t; self.fs = rawget(self, "fs") or newFrame(self); self.fs.text = t end
 function M:GetText() return rawget(self, "text") end
 function M:GetFontString() return rawget(self, "fs") end
@@ -130,7 +142,8 @@ UIParent = newFrame()
 -- The game's templates this client has; CreateFrame with another one raises an error.
 -- Forever has no GroupLootFrameTemplate (seen in game, 2026-11-22); WeaponSwap's window
 -- uses the three above in game.
-templates = { BasicFrameTemplateWithInset = true, UICheckButtonTemplate = true, UIPanelButtonTemplate = true }
+templates = { BasicFrameTemplateWithInset = true, UICheckButtonTemplate = true, UIPanelButtonTemplate = true,
+  BackdropTemplate = true }
 function rollFrame(f)
   f.LootButtonContainer = newFrame(f)
   f.IconFrame = newFrame(f)
@@ -150,6 +163,7 @@ KEYS = { "NeedButton", "GreedButton", "PassButton", "TransmogButton" }
 function CreateFrame(_, name, parent, template)
   if template and not templates[template] then error("no template " .. template) end
   local f = newFrame(parent)
+  if template == "BackdropTemplate" then f.backdropTemplate = true end
   if name then _G[name] = f end
   if name == nil and parent == nil then events = f end
   return f
@@ -157,7 +171,9 @@ end
 function M:HasScript() return true end
 function M:GetChildren()
   local out = {}
-  for _, f in ipairs(frames) do if rawget(f, "parent") == self then tinsert(out, f) end end
+  for _, f in ipairs(frames) do
+    if rawget(f, "parent") == self and not rawget(f, "texture") then tinsert(out, f) end
+  end
   return unpack(out)
 end
 function M:RegisterEvent(e) local r = rawget(self, "registered") or {}; r[e] = true; self.registered = r end
@@ -167,7 +183,7 @@ function M:CreateFontString() return newFrame(self) end
 function M:SetChecked(v) self.checked = v end
 function M:GetChecked() return rawget(self, "checked") end
 UISpecialFrames = {}
-function M:GetObjectType() return "Frame" end
+function M:GetObjectType() return rawget(self, "texture") and "Texture" or "Frame" end
 function M:GetNumPoints() return rawget(self, "point") and 1 or 0 end
 function M:SetPoint(p, rel, rp, x, y) self.point = { p, rel, rp, x, y } end
 function M:ClearAllPoints() self.point = nil end
@@ -1029,6 +1045,100 @@ def _():
     out = run(r'''return GroupLootForeverDB.point == nil''',
         setup=PARTY + "GroupLootForeverDB_seed = { point = { 'TOP', 'TOP', 10, -20 } }")
     assert out is True, out
+
+
+# The Classic clients' roll frame (Era 1.15.9, Anniversary 2.5.6, Mists Classic 5.5.4 share
+# LootFrame.xml in wow-ui-source): GroupLootFrameTemplate, the buttons on the frame itself, no
+# Transmog or Disenchant, and a backdrop the game sets at OnShow (GroupLootFrame_OnShow), drawn
+# by BackdropTemplateMixin as piece textures such as .Center.
+CLASSIC = PARTY + r"""
+local f = CreateFrame("Frame", "GroupLootFrame1", UIParent, "BackdropTemplate")
+f.shown = false
+f:SetSize(243, 84)
+for _, k in ipairs({ "NeedButton", "GreedButton", "PassButton" }) do
+  local b = CreateFrame("Button", nil, f)
+  b.scripts.OnEnter = function(self) GameTooltip:SetOwner(self); GameTooltip:AddLine(k) end
+  f[k] = b
+end
+f.IconFrame = CreateFrame("Button", nil, f)
+f.IconFrame.Icon = f.IconFrame:CreateTexture()
+f.Timer = CreateFrame("StatusBar", nil, f)
+f.Name = f:CreateFontString()
+f.SlotTexture = f:CreateTexture()
+gameBackdrop = { bgFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Background", tile = true }
+f.scripts.OnShow = function(self)
+  self:SetBackdrop(gameBackdrop)
+  self.Center = rawget(self, "Center") or self:CreateTexture()
+end
+function f:GetCenter() return 640, 213 end
+function f:GetBottom() return 180 end
+-- The number on a button of the Classic frame, or nil when hidden.
+function classicBadge(frame, k)
+  local b = frame[k]
+  for _, x in ipairs(frames) do
+    if rawget(x, "parent") == b and x ~= rawget(b, "fs") and visible(x) then return x.text end
+  end
+end
+"""
+
+
+@case("Classic roll frame: counts on its own Need, Greed and Pass buttons, and the pending count")
+def _():
+    out = table(run(r"""
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, 7, "Thrall", link(100)))
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_PASSED, 7, "Jaina", link(100)))
+      local f = GroupLootFrame1
+      return { classicBadge(f, "NeedButton"), classicBadge(f, "GreedButton") or "none",
+        classicBadge(f, "PassButton"), pendingLabel(), enter("NeedButton") }""",
+        setup=CLASSIC + "function enter(k) local b = GroupLootFrame1[k]; GameTooltip.lines = {}; "
+                        "b.scripts.OnEnter(b); b.hooks.OnEnter(b); return GameTooltip.lines end"))
+    assert out == [1, "none", 1, "2", ["NeedButton", "|cff0070ddThrall|r (34)"]], out
+
+
+@case("Classic roll frame: the held copy gets the game's backdrop of its own, not the piece textures")
+def _():
+    out = table(run(r"""
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 7, link(100)))
+      closeFrame()
+      local card = heldCard(1)
+      return { card ~= nil, card and card.backdrop == gameBackdrop, card and rawget(card, "Center") == nil,
+        card and card.SlotTexture ~= nil, card and classicBadge(card, "GreedButton") }""", setup=CLASSIC))
+    assert out == [True, True, True, True, 1], out
+
+
+@case("/glf test on the Classic frame before any roll: the copy takes the game's non-BoP backdrop; "
+      "Forever's frame gets none")
+def _():
+    out = table(run(r"""
+      SlashCmdList.GROUPLOOTFOREVER("test")
+      local b = GroupLootForeverTestFrame.backdrop
+      return { b and b.bgFile, b and b.edgeSize, visible(GroupLootForeverTestFrame) }""", setup=CLASSIC))
+    assert out == ["Interface\\DialogFrame\\UI-DialogBox-Background", 32, True], out
+    out = run('SlashCmdList.GROUPLOOTFOREVER("test"); return GroupLootForeverTestFrame.backdrop == nil')
+    assert out is True, out
+
+
+@case("chat lines of the other clients: Era's won line with the roll after the item, Retail's "
+      "picks without the [Loot] link and your own with [View Loot Rolls] after the item")
+def _():
+    # GlobalStrings from wago.tools: Era 1.15.9.71313, Retail 12.1.7.71423.
+    era = run(r"""
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1); closeFrame()
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_NEED, 7, "Thrall", link(100), 87))
+      return heldCard(1).status.text""",
+        setup=PARTY + r"""LOOT_ROLL_WON_NO_SPAM_NEED = "|HlootHistory:%d|h[Loot]|h: %s won: %s |cff818181(Need - %d)|r" """)
+    assert era == "Winner: |cff0070ddThrall|r (34)", era
+    retail = table(run(r"""
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, "Thrall", link(100)))
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED_SELF, 7, link(100), 7))
+      return shownRows()""", setup=PARTY + r"""
+LOOT_ROLL_NEED = "%s has selected Need for: %s"
+LOOT_ROLL_NEED_SELF = "|HlootHistory:%d|h[Loot]|h: You have selected Need for: %s |HlootHistory:%d|h|cnLOOT_LINK_COLOR:[View Loot Rolls]|r|h"
+"""))
+    assert retail == [["item100", ["Pending 2", "Need 2", "Greed 0", "Pass 0"]]], retail
 
 
 VERSIONED = PARTY + r"""

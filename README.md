@@ -2,7 +2,8 @@
 
 <p align="center"><img src="Media/logo-256.png" width="200" alt="Group Loot Forever logo"></p>
 
-A [WoW Forever](https://www.wowhead.com/forever) addon for group loot rolls. It counts
+A [WoW Forever](https://www.wowhead.com/forever) addon for group loot rolls (it also loads on
+Classic Era, Anniversary, Mists Classic and Retail, not yet played there). It counts
 who picked Need, Greed or Pass, and who has not picked yet. Hover for the names, in
 class colours, each with its level.
 
@@ -38,7 +39,8 @@ and it sends and hears nothing.
 ## Install
 
 Get it from [CurseForge](https://www.curseforge.com/wow/addons/grouplootforever), or copy the `GroupLootForever` folder to
-`World of Warcraft\_forever_\Interface\AddOns\GroupLootForever`, then log in or `/reload`.
+`World of Warcraft\_forever_\Interface\AddOns\GroupLootForever` (or the `Interface\AddOns` of
+`_classic_era_`, `_anniversary_`, `_classic_` or `_retail_`), then log in or `/reload`.
 
 ## Commands
 

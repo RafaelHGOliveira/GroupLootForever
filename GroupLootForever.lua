@@ -117,28 +117,43 @@ local LINES = {
   { "LOOT_ROLL_PASSED_AUTO_FEMALE", "pass" },
 }
 
--- "%s" and "%d" become captures; the player is the first "%s" (unless the line is your
--- own) and the item link is the last one.
+-- "%s" and "%d" become captures, positional ones ("%2$s") too. The item link is the "%s"
+-- capture with an item in it and the player the other one: ruRU puts the item first on
+-- some lines (Forever "Разыгрывается: %s. %s", Retail "%2$s. %1$s", wago.tools 2026-12-15).
 local patterns
 local function compile()
   patterns = {}
   for _, l in ipairs(LINES) do
     local fmt = _G[l[1]]
     if type(fmt) == "string" then
-      local order = {}
-      local p = fmt:gsub("%%([sd])", function(t) order[#order + 1] = t; return "\1" end)
+      local strs = {}
+      local n = 0
+      local p = fmt:gsub("%%%d+%$([sd])", "%%%1"):gsub("%%([sd])", function(t)
+        n = n + 1
+        if t == "s" then strs[#strs + 1] = n end
+        return "\1"
+      end)
       p = p:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"):gsub("\1", "(.-)")
-      local nameAt, linkAt
-      for i, t in ipairs(order) do
-        if t == "s" then nameAt = nameAt or i; linkAt = i end
-      end
-      tinsert(patterns, { pat = "^" .. p .. "$", cat = l[2], mine = l[3], nameAt = nameAt, linkAt = linkAt })
+      tinsert(patterns, { pat = "^" .. p .. "$", cat = l[2], mine = l[3], strs = strs })
     end
   end
 end
 
 local function itemKey(link)
   return type(link) == "string" and not secret(link) and link:match("item:(%d+)") or nil
+end
+
+-- The item id and the player name in one matched line.
+local function readLine(p, caps)
+  local key, keyAt, name
+  for _, i in ipairs(p.strs) do
+    key = itemKey(caps[i])
+    if key then keyAt = i break end
+  end
+  for _, i in ipairs(p.strs) do
+    if i ~= keyAt then name = caps[i] break end
+  end
+  return key, name
 end
 
 local function short(name)
@@ -242,8 +257,8 @@ local function onChat(msg)
   for _, p in ipairs(patterns) do
     local caps = { msg:match(p.pat) }
     if caps[1] then
-      local key = itemKey(caps[p.linkAt])
-      local who = p.mine and UnitName("player") or short(caps[p.nameAt])
+      local key, name = readLine(p, caps)
+      local who = p.mine and UnitName("player") or short(name)
       if secret(who) then who = nil end
       if GroupLootForeverDB.debug then
         log("chat %s item %s player %s", p.cat, key, who)

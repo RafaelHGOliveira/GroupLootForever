@@ -438,6 +438,44 @@ def _():
     assert [r[0] for r in rows] == ["item200"], rows
 
 
+# ruRU strings (GlobalStrings on wago.tools, 2026-12-15): Forever's Need and Greed name the
+# item first, without positions; Retail's and every client's Disenchant use "%2$s. %1$s".
+# The game passes the player before the item. Lua 5.1's format has no "%2$s", so those
+# lines are written out as the game prints them.
+RU = PARTY + r'''
+LOOT_ROLL_NEED = '"|HlootHistory:%d|h[Разыгрывается]|h: %s. %s: "Мне это нужно"."'
+LOOT_ROLL_GREED = 'Разыгрывается: %2$s. %1$s: "Не откажусь".'
+LOOT_ROLL_DISENCHANT = 'Разыгрывается: %2$s. %1$s: "Распылить".'
+LOOT_ROLL_PASSED = '|HlootHistory:%d|h[Добыча]|h: %s отказывается от предмета "%s".'
+LOOT_ROLL_WON_NO_SPAM_NEED = '|HlootHistory:%1$d|h[Добыча]|h: %2$s выигрывает предмет %4$s ("Нужно" – %3$d, основная специализация)'
+'''
+
+
+@case("ruRU: Need with the item first, Greed and Disenchant with positions, names with levels")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_NEED, 7, link(100), "Thrall"))
+      fire("CHAT_MSG_LOOT", "Разыгрывается: " .. link(100) .. '. Uther: "Не откажусь".')
+      fire("CHAT_MSG_LOOT", "Разыгрывается: " .. link(100) .. '. Jaina: "Распылить".')
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_PASSED, 7, "Eraluna", link(100)))
+      return { shownRows(), enter("NeedButton"), enter("GreedButton") }''', setup=RU))
+    rows, need, greed = out
+    assert rows[0][1] == ["Pending 0", "Need 1", "Greed 1", "Disenchant 1", "Pass 1"], rows
+    assert need == ["NeedButton", "|cff0070ddThrall|r (34)"], need
+    assert greed == ["GreedButton", "|cfff48cbaUther|r (35)"], greed
+
+
+@case("ruRU: a positional 'won' line ends the roll")
+def _():
+    out = run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000)
+      fire("CHAT_MSG_LOOT", "|HlootHistory:7|h[Добыча]|h: Thrall выигрывает предмет " .. link(100)
+        .. ' ("Нужно" – 87, основная специализация)')
+      return #shownRows()''', setup=RU)
+    assert out == 0, out
+
+
 @case("CANCEL_LOOT_ROLL keeps the roll: it may only mean you picked")
 def _():
     rows = table(run(r'''

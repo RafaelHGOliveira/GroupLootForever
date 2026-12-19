@@ -9,7 +9,9 @@ rafaelh9six@hotmail.com (set in the repo config), never the Gmail. Commit and pu
 each change, without asking. CurseForge project 1824599, slug `grouplootforever`
 (https://www.curseforge.com/wow/addons/grouplootforever); the
 project description is pasted by hand from `docs/curseforge.md` (Markdown editor); it
-links the GitHub repo, and the README links the CurseForge page.
+links the GitHub repo, and the README links the CurseForge page. `release.ps1` says when it
+changed since the last tag, and `tests/test_description.py` (hook, release and CI) fails on
+`<name>` inside code, which the page shows as `&lt;name&gt;`: write `YOUR_NAME`.
 
 ## Release
 
@@ -26,7 +28,8 @@ Rafael asks.
 
 1. `uv run tests/test_rolls.py` must print `ALL OK` (`-v` prints each case). A new chat
    line, history field or end condition gets its case. The pre-commit hook in `.githooks/`
-   runs it too (enable per clone: `git config core.hooksPath .githooks`).
+   runs it too (enable per clone: `git config core.hooksPath .githooks`), and so does
+   `.github/workflows/test.yml` on every push and pull request.
 2. Commit and push.
 3. Copy `GroupLootForever.lua` and `GroupLootForever.toc` to
    `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\GroupLootForever\`

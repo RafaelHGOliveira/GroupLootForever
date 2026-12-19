@@ -255,6 +255,8 @@ Minimap:SetSize(140, 140)
 function Minimap:GetCenter() return 1200, 700 end
 cursor = { 0, 0 }
 function GetCursorPosition() return cursor[1], cursor[2] end
+mouseDown = false
+function IsMouseButtonDown() return mouseDown end
 
 -- History: [encounter:list] -> drop table.
 history = {}
@@ -1077,6 +1079,75 @@ def _():
       return { t[1], t[2] == GroupLootContainer, t[3] }''',
         setup="group = {}; GroupLootContainer = CreateFrame('Frame', nil, UIParent)"))
     assert out == ["BOTTOM", True, "BOTTOM"], out
+
+
+# The game's container: 256x1, anchored by its managed-frame layout, its roll frames stacked on it.
+CONTAINER = r"""
+group = {}
+GroupLootContainer = CreateFrame('Frame', nil, UIParent)
+GroupLootContainer:SetSize(256, 1)
+GroupLootContainer:SetPoint('BOTTOM', UIParent, 'BOTTOMLEFT', 640, 180)
+function GroupLootContainer:GetCenter() return self.point[4], self.point[5] end
+-- The mover's OnUpdate: the one frame with that script once a drag started.
+function mover()
+  for _, f in ipairs(frames) do
+    if rawget(f, "scripts").OnUpdate then return f end
+  end
+end
+"""
+
+
+@case("roll frame position: dragging the game's roll frame moves the container, saves the spot, "
+      "and the drag ends with the button")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      cursor, mouseDown = { 700, 300 }, true
+      GroupLootFrame1.hooks.OnDragStart(GroupLootFrame1)
+      cursor = { 800, 400 }
+      mover().scripts.OnUpdate(mover())
+      local c = GroupLootContainer.point
+      local moved = { GroupLootForeverDB.rollMoved, c[1], c[2] == UIParent, c[3], c[4], c[5],
+        GroupLootContainer.ignoreFramePositionManager, GroupLootFrame1.mouse }
+      mouseDown, cursor = false, { 900, 900 }
+      local m = mover(); m.scripts.OnUpdate(m)
+      return { moved, GroupLootForeverDB.rollMoved, mover() == nil }''', setup=PARTY + CONTAINER))
+    # A hundred pixels right and up of where the drag started: the base follows by the same.
+    assert out[0] == [[740, 280], "BOTTOM", True, "BOTTOMLEFT", 740, 280, True, True], out
+    assert out[1] == [740, 280] and out[2] is True, out
+
+
+@case("roll frame position: the saved spot is back at load, and the game's layout is told to leave it")
+def _():
+    out = table(run(r'''
+      local c = GroupLootContainer.point
+      return { c[1], c[2] == UIParent, c[3], c[4], c[5], GroupLootContainer.ignoreFramePositionManager }''',
+        setup=PARTY + CONTAINER + "GroupLootForeverDB_seed = { rollMoved = { 500, 250 } }"))
+    assert out == ["BOTTOM", True, "BOTTOMLEFT", 500, 250, True], out
+    # Never moved: the game's own place, and its layout is not touched.
+    out = table(run(r'''
+      return { GroupLootContainer.point[4], GroupLootContainer.ignoreFramePositionManager == true }''',
+        setup=PARTY + CONTAINER))
+    assert out == [640, False], out
+
+
+@case("roll frame position: dragging the /glf test copy before the container has an anchor moves it "
+      "there, and the copy follows")
+def _():
+    out = table(run(r'''
+      GroupLootContainer:ClearAllPoints()
+      SlashCmdList.GROUPLOOTFOREVER("test")
+      local f = GroupLootForeverTestFrame
+      cursor, mouseDown = { 700, 300 }, true
+      f.hooks.OnDragStart(f)
+      cursor = { 750, 350 }
+      mover().scripts.OnUpdate(mover())
+      local c, t = GroupLootContainer.point, f.point
+      return { GroupLootForeverDB.rollMoved, c[4], c[5], t[2] == GroupLootContainer, drawn(f), f.mouse }''',
+        setup=PARTY + CONTAINER))
+    # The copy sat at the bottom centre guess (640, 200); the cursor moved 50 right, 50 up.
+    assert out == [[690, 250], 690, 250, True, True, True], out
+
 
 @case("the removed panel's saved position is dropped at load")
 def _():

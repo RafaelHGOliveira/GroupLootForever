@@ -377,6 +377,45 @@ local function rollRect(frame)
   return { x = x * s, y = y * s, w = w * s, h = h * s, scale = s }
 end
 
+-- Moving the rolls. The game stacks its roll frames up from the bottom edge of
+-- GroupLootContainer and anchors them to it again on every change, so a frame moved by
+-- itself snaps back; and its managed-frame layout puts the container itself back. So a
+-- drag on any roll frame, or on the /glf test copy, moves the container, and its spot is
+-- saved (rollMoved: bottom centre, in screen coordinates). Once moved, the container is
+-- marked for the layout to leave alone (ignoreFramePositionManager).
+local mover
+local function placeRolls()
+  local c, at = GroupLootContainer, GroupLootForeverDB.rollMoved
+  if type(c) ~= "table" or type(at) ~= "table" or not (tonumber(at[1]) and tonumber(at[2])) then return end
+  local s = c:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  c.ignoreFramePositionManager = true
+  c:ClearAllPoints()
+  c:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", at[1] / s, at[2] / s)
+end
+
+-- The stack's base is the container; before it has an anchor, the copy sits on that spot.
+local function startMove(frame)
+  local c = GroupLootContainer
+  if type(c) ~= "table" then return end
+  local base = rollRect(c:GetNumPoints() > 0 and c or frame)
+  if not base then return end
+  local u = UIParent:GetEffectiveScale()
+  local cx, cy = GetCursorPosition()
+  local dx, dy = base.x - cx / u, base.y - cy / u
+  mover = mover or CreateFrame("Frame")
+  -- Ends when the button is up, also if the frame closed in the middle of the drag.
+  mover:SetScript("OnUpdate", function(self)
+    if not IsMouseButtonDown("LeftButton") then
+      self:SetScript("OnUpdate", nil)
+      return
+    end
+    local x, y = GetCursorPosition()
+    GroupLootForeverDB.rollMoved = { x / u + dx, y / u + dy }
+    placeRolls()
+    if frame == GroupLootForeverTestFrame then atRollFrames(frame) end
+  end)
+end
+
 local function hideTooltip() GameTooltip:Hide() end
 
 -- The names of one category on the tooltip. With a title, the tooltip is ours: it is
@@ -775,6 +814,10 @@ local function decorate(frame)
     d.pending:SetScript("OnLeave", hideTooltip)
     d.pending:Hide()
   end
+  -- A drag anywhere on the frame moves the whole stack (see startMove).
+  frame:EnableMouse(true)
+  frame:RegisterForDrag("LeftButton")
+  frame:HookScript("OnDragStart", startMove)
   frame:HookScript("OnShow", function() refresh() end)
   frame:HookScript("OnHide", function()
     local r = d.roll
@@ -1404,6 +1447,7 @@ events:SetScript("OnEvent", function(_, event, ...)
     local _, build = GetBuildInfo()
     log("loaded addon %s client build %s", version, build)
     GroupLootForeverDB.point = nil -- the removed panel's position
+    placeRolls()
     if db.updates == nil then db.updates = true end
     installed = versionNumber(version) and version
     if installed and C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then

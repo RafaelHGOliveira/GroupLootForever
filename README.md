@@ -31,6 +31,8 @@ itself (drag it around the minimap), and the new version notice. All but the min
 
 Disenchant and Transmog get a count too, once someone picks them. It all works in combat.
 
+Drag a roll frame (or the `/glf test` one) by its background to move the whole stack; the spot is remembered.
+
 When someone in your group or guild has a newer version of the addon, one line in the chat
 tells you, at most once a week. The addon cannot reach the internet: players with it trade
 their version in a hidden addon message. Untick it in the options window, or `/glf updates off`,

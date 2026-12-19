@@ -16,6 +16,7 @@ When an item drops in your group, the roll window only shows your own choice. Gr
 
 - `/glf`: open the options window (keep the roll after Need, after Greed, result duration, minimap button, new version notice)
 - `/glf test`: a made-up roll for 30 seconds on a copy of the game's roll window, to see it all without a group; click a button to preview the held roll and the result
+- `/glf reset`: put the roll frames back where the game places them (drag a roll frame to move them)
 - `/glf results on`, `need`, `greed` or `off`: keep the roll and show who won after Need and Greed, Need only, Greed only, or never
 - `/glf duration 6`: how many seconds the result stays, 3 to 30 (4 by default)
 - `/glf updates on` or `off`: the new version notice

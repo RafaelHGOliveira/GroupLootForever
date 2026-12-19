@@ -129,6 +129,7 @@ function M:SetWidth(w) self.width = w end
 function M:GetWidth() return self.width end
 function M:SetSize(w, h) self.width, self.height = w, h end
 function M:GetSize() return self.width, self.height or 0 end
+function M:GetHeight() return self.height or 0 end
 function M:SetTexCoord(...) self.tc = { ... } end
 function M:SetAlpha(a) self.alpha = a end
 function M:GetAlpha() return self.alpha or 1 end
@@ -139,6 +140,7 @@ function M:GetPoint()
   return "TOP", UIParent, "TOP", 10, -20
 end
 UIParent = newFrame()
+UIParent:SetSize(1280, 720)
 -- The game's templates this client has; CreateFrame with another one raises an error.
 -- Forever has no GroupLootFrameTemplate (seen in game, 2026-11-22); WeaponSwap's window
 -- uses the three above in game.
@@ -187,6 +189,8 @@ function M:GetObjectType() return rawget(self, "texture") and "Texture" or "Fram
 function M:GetNumPoints() return rawget(self, "point") and 1 or 0 end
 function M:SetPoint(p, rel, rp, x, y) self.point = { p, rel, rp, x, y } end
 function M:ClearAllPoints() self.point = nil end
+function M:SetParent(p) self.parent = p end
+function M:GetParent() return rawget(self, "parent") end
 
 GameTooltip = setmetatable({ lines = {} }, meta)
 function GameTooltip:SetOwner(owner) self.owner = owner; self.lines = {} end
@@ -1081,18 +1085,60 @@ def _():
     assert out == ["BOTTOM", True, "BOTTOM"], out
 
 
-# The game's container: 256x1, anchored by its managed-frame layout, its roll frames stacked on it.
+# The game's container: 256x1, a managed frame of BottomManagedFrameContainer (ManagedFrameSystem.lua):
+# shown, it is added to showingFrames and parented to that container, whose Layout() anchors every
+# shown child with a layoutIndex; hidden, it is removed and loses its anchor. ignoreFramePositionManager
+# is checked only when adding. Its roll frames stack on it.
 CONTAINER = r"""
 group = {}
+BottomManagedFrameContainer = CreateFrame('Frame', nil, UIParent)
+local bottom = BottomManagedFrameContainer
+bottom.showingFrames = {}
+function bottom:Layout()
+  for _, child in ipairs({ self:GetChildren() }) do
+    if child:IsShown() and child.layoutIndex then
+      child:ClearAllPoints()
+      child:SetPoint('BOTTOM', UIParent, 'BOTTOMLEFT', 640, 180)
+    end
+  end
+end
+function bottom:UpdateFrame(frame)
+  frame:ClearAllPoints()
+  frame:SetParent(self)
+  self:Layout()
+end
+function bottom:AddManagedFrame(frame)
+  if frame.ignoreFramePositionManager or not frame:IsShown() then return end
+  self.showingFrames[frame] = frame
+  self:UpdateFrame(frame)
+end
+function bottom:RemoveManagedFrame(frame)
+  if not self.showingFrames[frame] then return end
+  self.showingFrames[frame] = nil
+  frame:ClearAllPoints()
+  self:Layout()
+end
 GroupLootContainer = CreateFrame('Frame', nil, UIParent)
 GroupLootContainer:SetSize(256, 1)
-GroupLootContainer:SetPoint('BOTTOM', UIParent, 'BOTTOMLEFT', 640, 180)
+GroupLootContainer.layoutParent, GroupLootContainer.layoutIndex, GroupLootContainer.reservedSize = bottom, 3, 100
+GroupLootContainer.scripts.OnShow = function(self) self.layoutParent:AddManagedFrame(self) end
+GroupLootContainer.scripts.OnHide = function(self) self.layoutParent:RemoveManagedFrame(self) end
+-- GroupLootContainer_Update, when a roll comes or goes.
+function rollsChanged() GroupLootContainer.layoutParent:Layout() end
+bottom:AddManagedFrame(GroupLootContainer)
 function GroupLootContainer:GetCenter() return self.point[4], self.point[5] end
 -- The mover's OnUpdate: the one frame with that script once a drag started.
 function mover()
   for _, f in ipairs(frames) do
     if rawget(f, "scripts").OnUpdate then return f end
   end
+end
+-- The container's place: anchor, parent, and whether the managed layout holds it.
+function containerAt()
+  local c = GroupLootContainer
+  local p = c.point
+  return { p and p[4] or -1, p and p[5] or -1, c:GetParent() == UIParent and 'UIParent' or 'managed',
+    BottomManagedFrameContainer.showingFrames[c] ~= nil }
 end
 """
 
@@ -1147,6 +1193,96 @@ def _():
         setup=PARTY + CONTAINER))
     # The copy sat at the bottom centre guess (640, 200); the cursor moved 50 right, 50 up.
     assert out == [[690, 250], 690, 250, True, True, True], out
+
+
+# A drag of the game's roll frame, 100 right and up of where it started, then the button up.
+DRAG = r"""
+  items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+  cursor, mouseDown = { 700, 300 }, true
+  GroupLootFrame1.hooks.OnDragStart(GroupLootFrame1)
+  cursor = { 800, 400 }
+  mover().scripts.OnUpdate(mover())
+  mouseDown = false
+  mover().scripts.OnUpdate(mover())
+"""
+
+
+@case("roll frame position: the first drag of a session holds when the game's layout runs again "
+      "(a roll comes or goes, the stack hides and shows)")
+def _():
+    out = table(run(DRAG + r'''
+      local moved = containerAt()
+      rollsChanged()
+      local afterLayout = containerAt()
+      GroupLootContainer:Hide()
+      local hidden = containerAt()
+      GroupLootContainer:Show()
+      rollsChanged()
+      return { moved, afterLayout, hidden, containerAt() }''', setup=PARTY + CONTAINER))
+    # Where the drag put it, out of the managed layout and under UIParent, through all of it.
+    assert out[0] == [740, 280, "UIParent", False], out
+    assert out[1] == out[0], out
+    assert out[2] == out[0], out  # hiding does not clear an anchor the layout no longer holds
+    assert out[3] == out[0], out
+
+
+@case("roll frame position: before any drag the game's layout keeps the container")
+def _():
+    out = table(run(r'''
+      local first = containerAt()
+      GroupLootContainer:Hide(); GroupLootContainer:Show()
+      return { first, containerAt() }''', setup=PARTY + CONTAINER))
+    assert out == [[640, 180, "managed", True], [640, 180, "managed", True]], out
+
+
+@case("roll frame position: a saved spot off the screen is brought back inside it")
+def _():
+    # UIParent is 1280x720; the first roll frame is 100 high.
+    for seed, want in (("{ 5000, 5000 }", [1280, 620]), ("{ -300, -40 }", [0, 0]), ("{ 400, 300 }", [400, 300])):
+        out = table(run(r'''return containerAt()''',
+            setup=PARTY + CONTAINER + "GroupLootForeverDB_seed = { rollMoved = %s }" % seed))
+        assert out[:2] == want and out[2:] == ["UIParent", False], (seed, out)
+    # Only what is shown moves: the saved spot itself is kept for a bigger screen.
+    out = table(run(r'''return GroupLootForeverDB.rollMoved''',
+        setup=PARTY + CONTAINER + "GroupLootForeverDB_seed = { rollMoved = { 5000, 5000 } }"))
+    assert out == [5000, 5000], out
+    # A drag past the edge stays on screen too.
+    out = table(run(DRAG.replace("cursor = { 800, 400 }", "cursor = { 9000, 9000 }") + r'''
+      return containerAt()''', setup=PARTY + CONTAINER))
+    assert out[:2] == [1280, 620], out
+
+
+@case("/glf reset: forgets the spot and gives the container back to the game's layout, shown or hidden")
+def _():
+    out = table(run(DRAG + r'''
+      SlashCmdList.GROUPLOOTFOREVER("test")
+      local copy = GroupLootForeverTestFrame
+      local moved = containerAt()
+      SlashCmdList.GROUPLOOTFOREVER("reset")
+      local shown = containerAt()
+      local saved, flag = GroupLootForeverDB.rollMoved, GroupLootContainer.ignoreFramePositionManager
+      local follows = copy.point[2] == GroupLootContainer
+      GroupLootContainer:Hide(); GroupLootContainer:Show()
+      rollsChanged()
+      return { moved, shown, saved == nil, flag == nil, follows, containerAt() }''',
+        setup=PARTY + CONTAINER))
+    assert out[0] == [740, 280, "UIParent", False], out
+    assert out[1] == [640, 180, "managed", True], out
+    assert out[2:5] == [True, True, True], out
+    assert out[5] == [640, 180, "managed", True], out
+    # Moved, the stack gone, then reset: the old spot's anchor is left on nothing, and the next
+    # Show takes the container into the layout.
+    out = table(run(DRAG + r'''
+      GroupLootContainer:Hide()
+      SlashCmdList.GROUPLOOTFOREVER("reset")
+      local hidden, flag = containerAt(), GroupLootContainer.ignoreFramePositionManager
+      GroupLootContainer:Show()
+      rollsChanged()
+      return { hidden, flag == nil, containerAt() }''', setup=PARTY + CONTAINER))
+    assert out == [[-1, -1, "UIParent", False], True, [640, 180, "managed", True]], out
+    # Never moved, or without the game's container: nothing breaks.
+    run(r'''SlashCmdList.GROUPLOOTFOREVER("reset")''', setup=PARTY + CONTAINER)
+    run(r'''SlashCmdList.GROUPLOOTFOREVER("reset")''', setup=PARTY)
 
 
 @case("the removed panel's saved position is dropped at load")

@@ -381,16 +381,42 @@ end
 -- GroupLootContainer and anchors them to it again on every change, so a frame moved by
 -- itself snaps back; and its managed-frame layout puts the container itself back. So a
 -- drag on any roll frame, or on the /glf test copy, moves the container, and its spot is
--- saved (rollMoved: bottom centre, in screen coordinates). Once moved, the container is
--- marked for the layout to leave alone (ignoreFramePositionManager).
+-- saved (rollMoved: bottom centre, in UIParent units). The flag ignoreFramePositionManager
+-- only keeps the layout from taking the container in later: one it already holds (parent
+-- BottomManagedFrameContainer, anchored by its Layout at every roll change) has to be let
+-- go and given back to UIParent, or the first drag of a session snaps back at the next roll.
+-- The spot is held inside the screen: a saved one can be off a smaller screen or a bigger UI scale.
 local mover
 local function placeRolls()
   local c, at = GroupLootContainer, GroupLootForeverDB.rollMoved
   if type(c) ~= "table" or type(at) ~= "table" or not (tonumber(at[1]) and tonumber(at[2])) then return end
-  local s = c:GetEffectiveScale() / UIParent:GetEffectiveScale()
   c.ignoreFramePositionManager = true
+  local layout = c.layoutParent
+  if type(layout) == "table" and type(layout.showingFrames) == "table" and layout.showingFrames[c] then
+    layout:RemoveManagedFrame(c)
+  end
+  if c:GetParent() ~= UIParent then c:SetParent(UIParent) end
+  local s = c:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  -- The first roll frame (the game's reservedSize, 100, per frame) stays whole on screen.
+  local x = math.max(0, math.min(tonumber(at[1]), UIParent:GetWidth()))
+  local y = math.max(0, math.min(tonumber(at[2]), UIParent:GetHeight() - (c.reservedSize or 100)))
   c:ClearAllPoints()
-  c:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", at[1] / s, at[2] / s)
+  c:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", x / s, y / s)
+end
+
+-- /glf reset: forget the spot and give the container back to the game's layout.
+local function resetRolls()
+  GroupLootForeverDB.rollMoved = nil
+  local c = GroupLootContainer
+  if type(c) ~= "table" then return end
+  c.ignoreFramePositionManager = nil
+  if c:IsShown() and type(c.layoutParent) == "table" and c.layoutParent.AddManagedFrame then
+    c.layoutParent:AddManagedFrame(c) -- parent and anchor, as when it showed
+  else
+    c:ClearAllPoints() -- no anchor until a roll shows, as the game leaves it; its OnShow takes it back
+  end
+  local copy = GroupLootForeverTestFrame
+  if copy and copy:IsShown() then atRollFrames(copy) end
 end
 
 -- The stack's base is the container; before it has an anchor, the copy sits on that spot.
@@ -1517,6 +1543,9 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     testRoll()
     say(testFrame and format("a test roll for %d seconds.", TEST_TIME)
       or "no roll frame of the game's to copy: roll for something once, then try again.")
+  elseif msg == "reset" then
+    resetRolls()
+    say("roll frames back where the game puts them.")
   elseif msg == "dump" then
     if not GroupLootForeverDB.debug then
       say("turn on /glf debug first.")
@@ -1554,6 +1583,6 @@ SlashCmdList.GROUPLOOTFOREVER = function(msg)
     notifySettings(SETTING.updates)
     say("new version notice " .. (GroupLootForeverDB.updates and "on." or "off: nothing is sent or heard."))
   else
-    say("/glf (options window), /glf test (show a test roll), /glf results on|need|greed|off, /glf duration <seconds>, /glf updates on|off (new version notice), /glf debug (toggle detailed logging), /glf dump (log roll frames).")
+    say("/glf (options window), /glf test (show a test roll), /glf reset (roll frames back to the default spot), /glf results on|need|greed|off, /glf duration <seconds>, /glf updates on|off (new version notice), /glf debug (toggle detailed logging), /glf dump (log roll frames).")
   end
 end

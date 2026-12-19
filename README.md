@@ -50,6 +50,7 @@ Get it from [CurseForge](https://www.curseforge.com/wow/addons/grouplootforever)
 |---|---|
 | `/glf` | open or close the options window |
 | `/glf test` | a made-up roll on a copy of the game's roll frame; click a button to preview the waiting card and result |
+| `/glf reset` | put the roll frames back where the game places them (after moving them by dragging) |
 | `/glf results on`, `need`, `greed` or `off` | keep the roll and its result after Need and Greed, Need only, Greed only, or never |
 | `/glf duration 6` | how many seconds the result stays, 3 to 30 (4 by default); without a number, shows it |
 | `/glf updates on` or `off` | the chat line when someone in your group or guild has a newer version |

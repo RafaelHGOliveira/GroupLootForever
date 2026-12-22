@@ -34,10 +34,15 @@
 --    roll and stays pending.
 -- 2. C_LootHistory, the modern client's loot history (the "Waiting on:" list of the loot
 --    rolls window). When it returns players for the drop, that list replaces the group.
--- Not confirmed in game (2026-11-22): what C_LootHistory returns on Forever. GaarLootForever
--- says CANCEL_LOOT_ROLL comes when you pick, so a roll ends only on the "won" or "Everyone
--- passed" line, when the history names a winner, at CANCEL_ALL_LOOT_ROLLS, or when the
--- roll time runs out. A bounded roll log survives reloads; /glf debug adds player details.
+-- Seen in game (debug log of December 2026, 0.6.0): C_LootHistory returns the retail shape on
+-- Forever (rollInfos with playerName, playerClass, state), updated together with each chat line,
+-- and CANCEL_LOOT_ROLL comes when you pick, just before your own chat line. So a roll ends only
+-- on the "won" or "Everyone passed" line, when the history names a winner, at
+-- CANCEL_ALL_LOOT_ROLLS, or when the roll time runs out. A bounded roll log survives reloads;
+-- /glf debug adds player details.
+-- Forever's characters have surnames: the history and other players' chat lines carry the full
+-- name ("Eraluna Shadowstep"), while UnitName returns the first name and the surname apart. So
+-- every name in here is the full one (see unitName).
 --
 -- Nothing here is secure code: the counts update in combat. Names and chat
 -- text can be secret values on the modern client; those are skipped.
@@ -161,6 +166,20 @@ local function short(name)
   return Ambiguate and Ambiguate(name, "short") or name:match("^[^-]+")
 end
 
+-- A unit's name as the chat and the loot history write it. The second return of UnitName is the
+-- surname on Forever (interface 1.60.x), a realm on the other clients.
+local INTERFACE = select(4, GetBuildInfo()) or 0
+local FOREVER = INTERFACE >= 16000 and INTERFACE < 20000
+local function unitName(unit)
+  local name, surname = UnitName(unit)
+  if not name or secret(name) then return nil end
+  if FOREVER and type(surname) == "string" and not secret(surname) and surname ~= "" then
+    local C = Constants and Constants.CharacterNameSeparatorConsts
+    return name .. (C and C.CHARACTERNAME_SURNAME_SEPARATOR or " ") .. surname
+  end
+  return name
+end
+
 -- Group member name -> unit.
 local function units()
   local map, list = {}, {}
@@ -171,8 +190,8 @@ local function units()
     for i = 1, GetNumSubgroupMembers() do list[#list + 1] = "party" .. i end
   end
   for _, unit in ipairs(list) do
-    local name = UnitName(unit)
-    if name and not secret(name) then map[name] = unit end
+    local name = unitName(unit)
+    if name then map[name] = unit end
   end
   return map
 end
@@ -258,8 +277,7 @@ local function onChat(msg)
     local caps = { msg:match(p.pat) }
     if caps[1] then
       local key, name = readLine(p, caps)
-      local who = p.mine and UnitName("player") or short(name)
-      if secret(who) then who = nil end
+      local who = p.mine and unitName("player") or short(name)
       if GroupLootForeverDB.debug then
         log("chat %s item %s player %s", p.cat, key, who)
       else
@@ -477,8 +495,7 @@ end
 
 -- Your own name in a roll; "You" when the client has none (the /glf test without a group).
 local function myName()
-  local name = UnitName("player")
-  return name and not secret(name) and name or "You"
+  return unitName("player") or "You"
 end
 
 -- Which option keeps the card after each pick of yours: Disenchant and Transmog go with

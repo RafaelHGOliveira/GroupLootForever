@@ -6,8 +6,8 @@
 lines, and checks the counts on the game's roll frame and the names in the tooltips.
 Run: uv run tests/test_rolls.py [-v]
 
-The chat strings are Forever's own (GlobalStrings, build 1.60.1.70959, wago.tools). What
-C_LootHistory returns in game is a guess here (the retail shape) until a debug log shows it.
+The chat strings are Forever's own (GlobalStrings, build 1.60.1.70959, wago.tools). The shape of
+C_LootHistory is the retail one, which a debug log from Forever showed too (December 2026).
 """
 import pathlib
 import sys
@@ -26,7 +26,7 @@ unpack = unpack or table.unpack
 function strtrim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 date = os.date
 function GetTime() return 0 end
-function GetBuildInfo() return "1.60.1", "71139" end
+function GetBuildInfo() return "1.60.1", "71139", "", INTERFACE or 16001 end
 C_AddOns = { GetAddOnMetadata = function() return "test-version" end }
 
 LOOT_ROLL_PASSED = "|HlootHistory:%d|h[Loot]|h: %s passed on: %s"
@@ -57,7 +57,7 @@ RAID_CLASS_COLORS = {
 }
 ITEM_QUALITY_COLORS = { [2] = { hex = "|cff1eff00" }, [3] = { hex = "|cff0070dd" } }
 
--- The group: unit -> { name, class, level, online }.
+-- The group: unit -> { name, class, level, online, surname (a realm off Forever) }.
 group = {}
 raid = false
 function IsInRaid() return raid end
@@ -66,7 +66,7 @@ function GetNumGroupMembers() local n = 0 for k in pairs(group) do n = n + 1 end
 function GetNumSubgroupMembers()
   local n = 0 for k in pairs(group) do if k:match("^party") then n = n + 1 end end return n
 end
-function UnitName(u) return group[u] and group[u][1] end
+function UnitName(u) if group[u] then return group[u][1], group[u][5] end end
 function UnitClass(u) return group[u] and group[u][2], group[u] and group[u][2] end
 function UnitLevel(u) return group[u] and group[u][3] or 0 end
 function UnitIsConnected(u) return group[u] and group[u][4] end
@@ -339,8 +339,9 @@ group = {
 """
 
 
-def run(script, setup=PARTY):
+def run(script, setup=PARTY, before=""):
     lua = L.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(before)
     lua.execute(STUBS)
     lua.execute(setup)
     lua.execute("GroupLootForeverDB = GroupLootForeverDB_seed")  # saved variables: nil unless a case seeds them
@@ -901,6 +902,65 @@ def _():
       return shownRows()'''))
     # Uther's Greed came by chat before the history caught up: kept.
     assert rows[0][1] == ["Pending 1", "Need 1", "Greed 1", "Pass 1"], rows
+
+
+# Names as a debug log from Forever shows them: UnitName gives the surname apart, the history
+# and other players' chat lines give the full name.
+SURNAMES = r"""
+group = {
+  player = { "Eraluna", "ROGUE", 49, true, "Shadowstep" },
+  party1 = { "Nytehoof", "SHAMAN", 48, true, "Ashhorn" },
+  party2 = { "Guh", "MAGE", 47, true, "Macau" },
+}
+function roster(me, mate, other)
+  history["0:9"] = { itemHyperlink = link(100), rollInfos = {
+    { playerName = "Eraluna Shadowstep", playerClass = "ROGUE", state = me },
+    { playerName = "Nytehoof Ashhorn", playerClass = "SHAMAN", state = mate },
+    { playerName = "Guh Macau", playerClass = "MAGE", state = other } } }
+  fire("LOOT_HISTORY_UPDATE_DROP", 0, 9)
+end
+"""
+
+
+@case("surnames: one entry per player from chat to history, with levels")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED, 9, "Nytehoof Ashhorn", link(100)))
+      local chat = shownRows()
+      roster(4, 3, 4)
+      local seen = { chat, shownRows(), enter("GreedButton"), hoverPending() }
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 9, link(100)))
+      seen[5] = shownRows()
+      return seen''', setup=SURNAMES))
+    chat, history, greed, pending, mine = out
+    assert chat[0][1] == history[0][1] == ["Pending 2", "Need 0", "Greed 1", "Pass 0"], (chat, history)
+    assert greed == ["GreedButton", "|cff0070ddNytehoof Ashhorn|r (48)"], greed
+    assert pending == ["Pending", "|cfffff468Eraluna Shadowstep|r (49)", "|cff3fc7ebGuh Macau|r (47)"], pending
+    assert mine[0][1] == ["Pending 1", "Need 0", "Greed 2", "Pass 0"], mine
+
+
+@case("surnames: the held card dims the buttons you did not pick and names the winner's level")
+def _():
+    out = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      click("GreedButton")
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED_SELF, 9, link(100)))
+      roster(3, 3, 5)
+      local card = heldCard(1)
+      local alphas = { card.picks.greed:GetAlpha(), card.picks.need:GetAlpha(), card.picks.pass:GetAlpha() }
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_WON_NO_SPAM_GREED, 9, "Nytehoof Ashhorn", 87, link(100)))
+      return { alphas, card.status.text }''', setup=SURNAMES))
+    assert out == [[1, 0.4, 0.4], "Winner: |cff0070ddNytehoof Ashhorn|r (48)"], out
+
+
+@case("off Forever the second name is a realm, and stays out")
+def _():
+    lines = table(run(r'''
+      items[1] = 100; fire("START_LOOT_ROLL", 1, 60000); openFrame(1)
+      fire("CHAT_MSG_LOOT", format(LOOT_ROLL_GREED, 9, "Nytehoof-Ashhorn", link(100)))
+      return enter("GreedButton")''', setup=SURNAMES, before="INTERFACE = 120107"))
+    assert lines == ["GreedButton", "|cff0070ddNytehoof|r (48)"], lines
 
 
 @case("loot history with a winner ends the roll")

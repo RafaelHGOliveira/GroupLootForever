@@ -41,8 +41,12 @@ README and CurseForge logo, `icon.tga` the 64 px addon list icon (Pillow resize)
 The test runs the real `GroupLootForever.lua` against a stubbed API with Forever's own
 chat strings. The stub follows the client: no GroupLootFrameTemplate, a missing data field
 is nil, and `drawn(f)` is false for a frame anchored to one with no points. When the game
-shows something the stub allowed, fix the stub too. The C_LootHistory shape in the test is the retail one, a guess until a
-debug log from the game shows it.
+shows something the stub allowed, fix the stub too. The C_LootHistory shape in the test is the retail one, which debug logs from Forever showed too
+(December 2026).
+
+Players have surnames on Forever: the history and other players' chat lines carry the full name,
+`UnitName` returns the surname apart. Compare names only through `unitName(unit)` and `short(name)`,
+and give a test group its surnames (`SURNAMES`) when a case mixes chat, history and units.
 
 `/glf test` copies the roll frame's parts, not its clipping, parent, scale or strata, so it
 proves nothing about what is drawn outside the frame's rect: "Pending N" beside the frame

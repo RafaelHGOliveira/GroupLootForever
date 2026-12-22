@@ -1,6 +1,6 @@
 # Releases Group Loot Forever: test, bump the .toc, commit, tag, push, zip, upload to CurseForge,
 # copy into the game. Usage: pwsh -File release.ps1 0.1.2 path\to\changelog.md [-ReleaseType release]
-# Beta by default: what C_LootHistory returns on Forever is not confirmed in game yet.
+# Beta by default.
 param(
   [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
   [Parameter(Mandatory)][string]$Changelog,

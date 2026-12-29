@@ -4,7 +4,7 @@ WoW Forever addon: counts on the game's roll frame for the picks of each group l
 Greed, Disenchant, Transmog, Pass) and lists the names on hover. The README says what it
 does for players; this file is the workflow.
 
-Public repo github.com/RafaelHGOliveira/GroupLootForever (private until 2026-11-22). Commits use
+Public repo github.com/Rafaelh9siX/GroupLootForever (private until 2026-11-22). Commits use
 rafaelh9six@hotmail.com (set in the repo config), never the Gmail. Commit and push after
 each change, without asking. CurseForge project 1824599, slug `grouplootforever`
 (https://www.curseforge.com/wow/addons/grouplootforever); the
